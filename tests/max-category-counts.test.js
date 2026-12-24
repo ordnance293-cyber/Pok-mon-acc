@@ -122,6 +122,8 @@ const prompt = screenshot.slice(
 for (const term of ['極巨化', '超極巨化', '正下方', '禁止']) {
     assert(prompt.includes(term), 'focused prompt must ground label to count: ' + term);
 }
-assert(screenshot.includes("classification.image_type === 'CATEGORY_OVERVIEW_SCREEN') return fileToOriginalDataUrl(job.file)"));
+assert.match(screenshot, /STORAGE_HEADER_IMAGE_TYPES = new Set\(\[[^\]]*'CATEGORY_OVERVIEW_SCREEN'/);
+assert.match(screenshot, /STORAGE_HEADER_IMAGE_TYPES\.has\(type\)[^;]+return await originalFor\(job\);/);
+assert.match(screenshot, /const originalDataUrl = await originalFor\(job\);\s+return requestMaxCategoryCountVerification/);
 assert(screenshot.includes('requestOptions.imageDetail = HUNDO_SMART_IMAGE_DETAIL'));
 console.log('PASS category count fallback, duplicate guard and native-image extraction');

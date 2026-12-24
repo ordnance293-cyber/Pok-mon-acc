@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>寶可夢頂級帳號庫 - V94 極致旗艦版</title>
+    <title>寶可夢進銷存 V95 極致旗艦版</title>
     <!-- UI release marker: ink-background-button-v2; verify deployed HTML contains this marker. -->
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -1508,44 +1508,25 @@
         };
         const OPENAI_EXTRACTION_JSON_SCHEMA = {
             name: 'pokemon_go_forced_field_extractor',
-            strict: true,
-            schema: {
-                type: 'object',
-                additionalProperties: false,
-                properties: {
-                    header_type: { type: 'string', enum: ['pokemon', 'item', 'none'] },
-                    legendary: { type: 'string' },
-                    hundo_leg: { type: 'string' },
-                    shiny: { type: 'string' },
-                    shiny_leg: { type: 'string' },
-                    costume: { type: 'string' },
-                    bg_comm: { type: 'string' },
-                    bg_special: { type: 'string' },
-                    dyna: { type: 'string' },
-                    giga: { type: 'string' },
-                    perfect: { type: 'string' },
-                    old_poke: { type: 'string' },
-                    old_leg: { type: 'string' },
-                    masterball: { type: 'string' },
-                    greenpass: { type: 'string' },
-                    rarecandy: { type: 'string' },
-                    coin: { type: 'string' },
-                    poke_bag: { type: 'string' },
-                    item_bag: { type: 'string' },
-                    level: { type: 'string' },
-                    xp: { type: 'string' },
-                    stardust: { type: 'string' },
-                    pokemon_list: { type: 'string' },
-                    rare_list: { type: 'string' }
-                },
-                required: [
-                    'header_type',
-                    'legendary', 'hundo_leg', 'shiny', 'shiny_leg', 'costume',
-                    'bg_comm', 'bg_special', 'dyna', 'giga', 'perfect',
-                    'old_poke', 'old_leg', 'masterball', 'greenpass', 'rarecandy', 'coin',
-                    'poke_bag', 'item_bag', 'level', 'xp', 'stardust', 'pokemon_list', 'rare_list'
-                ]
+            strict: true
+        };
+        // Ordinary results are sparse on the wire. normalizeAiExtraction still
+        // supplies the same complete, allow-listed record to the merge step.
+        const buildAiExtractionSchema = (classification, fields) => {
+            if (classification.image_type === 'SHINY_LEGENDARY_SCREEN') return SHINY_LEGENDARY_JSON_SCHEMA;
+            const required = getAiExtractionFields(classification).filter(field => fields.includes(field));
+            const properties = {};
+            if (required.some(field => DEDICATED_VERIFICATION_FIELDS.has(field))) {
+                properties.header_type = { type: 'string', enum: ['pokemon', 'item', 'none'] };
             }
+            for (const field of required) properties[field] = { type: 'string' };
+            return {
+                ...OPENAI_EXTRACTION_JSON_SCHEMA,
+                schema: {
+                    type: 'object', additionalProperties: false,
+                    properties, required: Object.keys(properties)
+                }
+            };
         };
         const MAX_CATEGORY_COUNT_JSON_SCHEMA = {
             name: 'pokemon_go_max_category_count_evidence',
@@ -1910,45 +1891,29 @@
             'chk_dyna', 'chk_groudon', 'chk_kyogre', 'chk_rayquaza'
         ];
 
-        const extractSingleNumber = (value) => {
-            if (value === undefined || value === null) return '';
-            const raw = String(value).trim();
-            if (!raw) return '';
-            const normalized = raw
-                .replace(/,/g, '')
-                .replace(/[()（）[\]【】]/g, '')
-                .replace(/\s+/g, '');
-            if (!normalized || /[+＋=＝]/.test(normalized)) return '';
-            const matches = normalized.match(/\d+/g);
-            if (!matches || matches.length !== 1) return '';
-            const residue = normalized.replace(/\d+/g, '');
-            if (residue && !/^[隻張個顆等級級cpCP萬億.%％]+$/.test(residue)) return '';
-            return matches[0];
+        const extractSingleNumber = value => {
+            const raw = String(value ?? '').trim().replace(/[０-９]/g, digit =>
+                String(digit.charCodeAt(0) - 0xFF10)).replace(/，/g, ',');
+            // Don't join adjacent OCR values or mistake CP, battery % or prices for counts.
+            const wrapped = raw.match(/^(?:[(（]\s*([\d,]+)\s*[)）]|\[\s*([\d,]+)\s*\]|【\s*([\d,]+)\s*】)$/);
+            const count = wrapped ? (wrapped[1] || wrapped[2] || wrapped[3])
+                : raw.replace(/^(?:等級\s*)?([\d,]+)\s*(?:隻|張|個|顆|等級|等|級)?$/, '$1');
+            return /^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(count) ? count.replace(/,/g, '') : '';
         };
 
-        // A premium pass item tile may display its quantity as x285 or ×285.
-        // Restrict this syntax to the greenpass field, not all numeric fields.
-        const extractGreenPassCount = (value) => {
-            const raw = String(value ?? '').trim()
-                .replace(/[０-９]/g, digit => String(digit.charCodeAt(0) - 0xFF10))
-                .replace(/[,，]/g, '');
-            const stack = raw.match(/^[xX×ｘＸ]\s*(\d+)\s*(?:張)?$/);
-            return stack ? stack[1] : extractSingleNumber(value);
+        // An item stack may use x, × or the full-width equivalent. Reject sums,
+        // neighbouring values, capacity pairs and unrelated item names (e.g. XL).
+        const extractStackQuantity = (value, pattern) => {
+            const raw = String(value ?? '').trim().replace(/[０-９]/g, digit => String(digit.charCodeAt(0) - 0xFF10));
+            const match = raw.match(pattern);
+            return match ? extractSingleNumber(match[1]) : '';
         };
-
-        // Item tiles commonly show stack counts as x1796 / ×1, not bare digits.
-        // Only accept a single stack quantity; never extract XL labels, sums, or capacity pairs.
-        const extractItemStackCount = (value) => {
-            const raw = String(value ?? '').trim()
-                .replace(/[０-９]/g, digit => String(digit.charCodeAt(0) - 0xFF10))
-                .replace(/[,，]/g, '');
-            const match = raw.match(/^(?:[xX×ｘＸ]\s*)?(\d+)\s*(?:顆|個)?$/);
-            return match ? match[1] : '';
-        };
+        const extractGreenPassCount = value => extractStackQuantity(value, /^(?:[xX×ｘＸ]\s*)?([\d,，]+)\s*張?$/);
+        const extractItemStackCount = value => extractStackQuantity(value, /^(?:[xX×ｘＸ]\s*)?([\d,，]+)\s*(?:顆|個)?$/);
 
         const extractSlashSideNumber = (value, side = 'left') => {
             if (value === undefined || value === null) return '';
-            const raw = String(value).trim().replace(/,/g, '');
+            const raw = String(value).trim().replace(/[０-９]/g, digit => String(digit.charCodeAt(0) - 0xFF10)).replace(/[,，]/g, '');
             if (!raw) return '';
             const slashMatch = raw.match(/(\d+)\s*[\/／]\s*(\d+)/);
             if (slashMatch) return side === 'right' ? slashMatch[2] : slashMatch[1];
@@ -1960,10 +1925,10 @@
             if (value === undefined || value === null) return '';
             const raw = String(value).trim()
                 .replace(/[０-９]/g, digit => String(digit.charCodeAt(0) - 0xFF10))
-                .replace(/[，,]/g, '');
-            if (!raw) return '';
-            const match = raw.match(/^\s*\d+\s*[\/／]\s*(\d+)\s*$/);
-            return match ? match[1] : '';
+                .replace(/，/g, ',');
+            const pair = raw.split(/[\/／]/).map(part => part.trim());
+            if (pair.length !== 2 || !pair.every(part => /^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(part))) return '';
+            return pair[1].replace(/,/g, '');
         };
 
         const formatWanValue = (value) => {
@@ -1975,7 +1940,8 @@
             if (value === undefined || value === null) return '';
             const raw = String(value).trim();
             if (!raw) return '';
-            const compact = raw.replace(/,/g, '').replace(/\s+/g, '');
+            const compact = raw.replace(/[０-９]/g, digit => String(digit.charCodeAt(0) - 0xFF10))
+                .replace(/[,，]/g, '').replace(/\s+/g, '');
             if (!compact) return '';
 
             const explicitUnitMatch = compact.match(/(\d+(?:\.\d+)?)(億|万|萬)/);
@@ -2245,9 +2211,10 @@
         };
 
         const normalizeParenthesizedSearchCount = value => {
-            const raw = String(value ?? '').trim().replace(/[０-９]/g, digit => String(digit.charCodeAt(0) - 0xFF10));
-            const match = raw.match(/^(?:寶可夢\s*)?[（(]\s*(\d+)\s*[）)]$/);
-            return match ? match[1] : '';
+            const raw = String(value ?? '').trim().replace(/[０-９]/g, digit => String(digit.charCodeAt(0) - 0xFF10))
+                .replace(/，/g, ',');
+            const match = raw.match(/^(?:寶可夢\s*)?[（(]\s*(\d+|\d{1,3}(?:,\d{3})+)\s*[）)]$/);
+            return match ? match[1].replace(/,/g, '') : '';
         };
 
         const normalizeShinyLegendaryEvidence = (result = {}, classification = {}) => {
@@ -2280,12 +2247,17 @@
 
             AI_NUMERIC_RESULT_FIELDS.forEach(field => {
                 if (field === 'shiny_leg' && normalized.image_type === 'SHINY_LEGENDARY_SCREEN') return;
-                normalized[field] = ['poke_bag', 'item_bag'].includes(field)
-                    ? extractStorageCapacity(result?.[field])
-                    : (field === 'greenpass' ? extractGreenPassCount(result?.[field])
-                    : (field === 'masterball' || field === 'rarecandy'
-                        ? extractItemStackCount(result?.[field])
-                        : extractSingleNumber(result?.[field])));
+                if (DEDICATED_VERIFICATION_FIELDS.has(field)) {
+                    normalized[field] = extractStorageCapacity(result?.[field]);
+                } else if (field === 'coin') {
+                    normalized[field] = extractStackQuantity(result?.[field], /^([\d,，]+)$/);
+                } else if (field === 'greenpass') {
+                    normalized[field] = extractGreenPassCount(result?.[field]);
+                } else if (field === 'masterball' || field === 'rarecandy') {
+                    normalized[field] = extractItemStackCount(result?.[field]);
+                } else {
+                    normalized[field] = extractSingleNumber(result?.[field]);
+                }
             });
             normalized.storage_primary_evidence = {
                 header_type: normalized.header_type,
@@ -2725,38 +2697,15 @@ image_type 只能是：
 7. 商店寶可幣優先使用專用類型；道具頁只要出現一般神奇糖果或大師球，一律優先 RESOURCE_SCREEN，不能只辨識綠票。只有綠票而沒有上述兩種道具時，才用 ITEM_GREENPASS_SCREEN。
 8. 只輸出乾淨 JSON，不要 Markdown、不要額外說明。`;
 
-        const buildAiExtractionPrompt = ({ image_type, search_query, retry_fields = [] }) => {
-            const outputTemplate = `{
-  "header_type": "none",
-  "legendary": "",
-  "hundo_leg": "",
-  "shiny": "",
-  "shiny_leg": "",
-  "costume": "",
-  "bg_comm": "",
-  "bg_special": "",
-  "dyna": "",
-  "giga": "",
-  "perfect": "",
-  "old_poke": "",
-  "old_leg": "",
-  "masterball": "",
-  "greenpass": "",
-  "rarecandy": "",
-  "coin": "",
-  "poke_bag": "",
-  "item_bag": "",
-  "level": "",
-  "xp": "",
-  "stardust": "",
-  "pokemon_list": "",
-  "rare_list": ""
-}`;
+        const buildAiExtractionPrompt = ({ image_type, search_query, retry_fields = [], output_fields = [] }) => {
+            const outputRules = output_fields.length
+                ? `本次 JSON 只含以下鍵，每個鍵都必須存在：${output_fields.join('、')}。未列出的欄位一律省略，即使下方規則提到該欄位也不要輸出。`
+                : '只輸出符合指定 JSON Schema 的欄位。';
             const retryRules = retry_fields.length
                 ? `
 
 【補掃目標】
-上一次未成功讀到以下欄位，這次必須重新逐一檢查：${retry_fields.join('、')}。`
+僅複查上次缺漏的 ${retry_fields.join('、')}。請重新核對標籤、圖示和數字的位置，模糊時仍然留空。只回傳本次 JSON 指定的鍵。`
                 : '';
             const baseRules = `你是寶可夢 GO 截圖資料擷取器。這次只會收到 1 張圖片，而且第一階段已經判定：
 - image_type = ${image_type}
@@ -2765,18 +2714,17 @@ image_type 只能是：
 你現在只能做第二階段抽值，禁止重新分類，禁止假設其他圖片存在，禁止跨圖合併，禁止自行加總，禁止猜測。
 
 【輸出格式】
-只輸出 1 份 JSON：
-${outputTemplate}
+${outputRules}
 
 【通用規則】
 1. 只可使用這一張圖中明確可見的數字。
-2. 只要畫面中看得到指定圖示或頂部總數，就必須填入對應欄位，不能跳過。
+2. 只讀指定欄位，數字必須與正確的標籤、圖示或分頁直接相連。
 3. 沒看到或看不清楚才留空字串。
-4. 禁止補 0。
+4. 若確實顯示 0，請回傳「0」。未見數字時禁止補 0。
 5. 禁止從 pokemon_list 回推數量。
-6. 所有欄位都必須存在。
+6. 一般數量只填整數字串，容量與需保留原文的證據欄位依下方規則。搜尋頁的總數只看「寶可夢」分頁的結果摘要，排除搜尋字串、CP、電量、時間、蛋和容量數對。
 7. 特殊調查 checkbox、合體與 Mega checkbox 完全不在這次 AI 擷取範圍內，嚴禁輸出任何對應狀態或推論。
-8. 若這次沒有明確要求 pokemon_list，嚴禁辨識、推測或輸出任何寶可夢名稱。
+8. 只有 rare_list 欄位可以按指定規則輸出寶可夢名稱。
 9. 不要 Markdown、不要 code fence、不要額外說明。${retryRules}`;
 
             const resourceTileRules = [
@@ -2805,20 +2753,18 @@ ${outputTemplate}
 若同一張圖頂部儲存空間標頭清楚顯示「寶可夢」且緊鄰完整 current/capacity（例如 373/1150），另填 header_type="pokemon" 與 poke_bag="373/1150"。必須回傳兩個數字與斜線，絕不可只回傳左側或右側，不得計算或推論容量；標頭與數對必須屬於同一頂部區域，不得使用畫面其他「寶可夢」或「道具」。JavaScript 會擷取右側容量。否則 header_type="none" 且 poke_bag 留空。
 
 不能因為你認為其他截圖會補資料就略過。
-除了上述 7 個欄位及符合規則的 poke_bag 外，其餘欄位與 pokemon_list 必須留空字串。`;
+只輸出本次指定欄位。`;
                 case 'LEGENDARY_TOTAL_SCREEN':
                     return `${baseRules}
 
 這是一張搜尋頁，搜尋欄完全符合「${LEGENDARY_FILTER}」。
-你必須讀取頂部數字並填入 legendary。
-除了 legendary 之外，其餘欄位都必須留空字串。`;
+你必須讀取頂部數字並填入 legendary。`;
                 case 'HUNDO_LEGENDARY_SCREEN':
                     return `${baseRules}
 
 這是一張搜尋頁，搜尋欄完全符合「${HUNDO_LEGENDARY_FILTER}」。
 你必須讀取頂部數字並填入 hundo_leg。
-這一輪是快速掃描，只做 hundo_leg 數字辨識；不得辨識 pokemon_list。
-除了 hundo_leg 之外，其餘欄位都必須留空字串。`;
+這一輪是快速掃描，只做 hundo_leg 數字辨識；不得辨識 pokemon_list。`;
                 case 'SHINY_LEGENDARY_SCREEN':
                     return `${baseRules}
 
@@ -2829,62 +2775,54 @@ ${outputTemplate}
                     return `${baseRules}
 
 這是一張搜尋頁，搜尋欄完全符合「${OLD_POKEMON_FILTER}」。
-你必須讀取頂部數字並填入 old_poke。
-除了 old_poke 之外，其餘欄位都必須留空字串。`;
+你必須讀取頂部數字並填入 old_poke。`;
                 case 'OLD_LEGENDARY_SCREEN':
                     return `${baseRules}
 
 這是一張搜尋頁，搜尋欄完全符合「${OLD_LEGENDARY_FILTER}」。
-你必須讀取頂部數字並填入 old_leg。
-除了 old_leg 之外，其餘欄位都必須留空字串。`;
+你必須讀取頂部數字並填入 old_leg。`;
                 case 'SHINY_CATEGORY_SCREEN':
                     return `${baseRules}
 
 這是一張異色分類頁，只能填以下欄位：
 - 色違總 -> shiny
 
-你必須讀取這個分類頁的對應總數並填入 shiny。
-除了 shiny 之外，其餘欄位都必須留空字串。`;
+你必須讀取這個分類頁的對應總數並填入 shiny。`;
                 case 'COSTUME_CATEGORY_SCREEN':
                     return `${baseRules}
 
 這是一張活動分類頁，只能填以下欄位：
 - 活動總 -> costume
 
-你必須讀取這個分類頁的對應總數並填入 costume。
-除了 costume 之外，其餘欄位都必須留空字串。`;
+你必須讀取這個分類頁的對應總數並填入 costume。`;
                 case 'BG_COMM_CATEGORY_SCREEN':
                     return `${baseRules}
 
 這是一張紀念背卡分類頁，只能填以下欄位：
 - 紀念卡 -> bg_comm
 
-你必須讀取這個分類頁的對應總數並填入 bg_comm。
-除了 bg_comm 之外，其餘欄位都必須留空字串。`;
+你必須讀取這個分類頁的對應總數並填入 bg_comm。`;
                 case 'BG_SPECIAL_CATEGORY_SCREEN':
                     return `${baseRules}
 
 這是一張特別背卡分類頁，只能填以下欄位：
 - 特別卡 -> bg_special
 
-你必須讀取這個分類頁的對應總數並填入 bg_special。
-除了 bg_special 之外，其餘欄位都必須留空字串。`;
+你必須讀取這個分類頁的對應總數並填入 bg_special。`;
                 case 'DYNA_CATEGORY_SCREEN':
                     return `${baseRules}
 
 這是一張極巨化分類頁，只能填以下欄位：
 - 極巨化 -> dyna
 
-你必須讀取這個分類頁的對應總數並填入 dyna。
-除了 dyna 之外，其餘欄位都必須留空字串。`;
+你必須讀取這個分類頁的對應總數並填入 dyna。`;
                 case 'GIGA_CATEGORY_SCREEN':
                     return `${baseRules}
 
 這是一張超極巨化分類頁，只能填以下欄位：
 - 超極巨化 -> giga
 
-你必須讀取這個分類頁的對應總數並填入 giga。
-除了 giga 之外，其餘欄位都必須留空字串。`;
+你必須讀取這個分類頁的對應總數並填入 giga。`;
                 case 'TRAINER_PROFILE_SCREEN':
                     return `${baseRules}
 
@@ -2895,9 +2833,7 @@ ${outputTemplate}
 【TRAINER_PROFILE_SCREEN 規則】
 1. level 只能讀左下角超大數字，且下方必須看得到「等級」。
 2. xp 只能讀進度條文字，例如「1,589,839 / 3,350,000」時，只能填左邊的「1589839」。
-3. 禁止從這張圖填入 stardust。
-
-除了 level、xp 之外，其餘欄位都必須留空字串。`;
+3. 禁止從這張圖填入 stardust。`;
                 case 'POKEMON_DETAIL_SCREEN':
                     return `${baseRules}
 
@@ -2907,9 +2843,7 @@ ${outputTemplate}
 【POKEMON_DETAIL_SCREEN 規則】
 1. 只能尋找「星星沙子」旁邊的數字。
 2. 直接填入畫面上的原始數字，例如「2683836」。
-3. 禁止從個人檔案頁、分類頁、搜尋頁或資源頁推測 stardust。
-
-除了 stardust 之外，其餘欄位都必須留空字串。`;
+3. 禁止從個人檔案頁、分類頁、搜尋頁或資源頁推測 stardust。`;
                 case 'HUNDO_DYNAMAX_SCREEN':
                     return `${baseRules}
 
@@ -2926,7 +2860,7 @@ ${outputTemplate}
 5. rare_list 僅輸出一行，以「百極巨：」開頭，每個條目以「極巨化」或「超極巨化」緊接寶可夢繁體中文名稱，不加空格，用半形逗號分隔；例如：
    百極巨：極巨化毛毛角羊,超極巨化妙蛙花*2
 6. 同型態且同物種的卡片才合併為 *N；同物種的極巨化與超極巨化必須分開計算；數量 1 不寫 *1。
-7. 若全部可見卡片都看不清型態或名稱，rare_list 留空，不能猜測湊數。此分支只允許 rare_list 辨識寶可夢名稱；pokemon_list 及其餘欄位全部留空字串。`;
+7. 若全部可見卡片都看不清型態或名稱，rare_list 留空，不能猜測湊數。此分支只允許 rare_list 辨識寶可夢名稱；禁止輸出 pokemon_list 及其餘欄位。`;
                 case 'INK_BACKGROUND_SCREEN':
                     return `${baseRules}
 
@@ -2938,11 +2872,11 @@ ${outputTemplate}
 3. 同一種合併數量，用半形逗號分隔，唯一輸出格式例如：水墨背卡：烈空坐*3,蒼響*2,藏瑪然特
 4. 只在整行開頭標示一次「水墨背卡：」，每隻寶可夢前面不可加「特別背卡」、「特殊背卡」或「水墨背卡」，數量為 1 時不要寫 *1。
 5. 若畫面沒有清楚可辨識的卡片，rare_list 留空。搜尋條件只代表使用者指定分組，不可宣稱已從縮圖獨立驗證水墨背景圖樣。
-6. 此分支允許只為 rare_list 輸出上述三種寶可夢的名稱；其他所有欄位（包含 pokemon_list）都必須留空字串。`;
+6. 此分支允許只為 rare_list 輸出上述三種寶可夢的名稱；禁止輸出 pokemon_list 或其他欄位。`;
                 case 'RARE_BACKGROUND_SCREEN':
                     return `${baseRules}
 
-這是一張「極巨化,超極巨化&背卡」搜尋結果頁。只處理稀有紫黑背卡清單，所有其他欄位都必須留空字串。
+這是一張「極巨化,超極巨化&背卡」搜尋結果頁。只處理稀有紫黑背卡清單，請省略其他欄位。
 
 【辨識規則：實心／空心圖標優先】
 1. 由上到下、每列由左到右，逐張讀取目前可見的寶可夢卡片；每張卡片都必須獨立判定，不能把相鄰卡片的圖標、顏色或型態轉移過來；同一物種出現多次要合併數量。
@@ -2955,13 +2889,11 @@ ${outputTemplate}
 5. rare_list 必須使用以下格式，使用半形逗號分隔：
    稀有紫黑背卡:超極巨化千面避役,超極巨化巨鉗蟹,超極巨化妙蛙花*3,超極巨化顫弦蠑螈
 6. 同一個「型態＋寶可夢」重複出現時合併為 *數量；數量為 1 時不要寫 *1。只有型態與名稱都清楚的卡片才可合併。
-7. 若沒有任何能清楚辨識的卡片，或所有可見卡片的圖標都不確定，rare_list 留空字串。
-
-除了 rare_list 之外，其餘欄位（包含 pokemon_list）都必須留空字串。`;
+7. 若沒有任何能清楚辨識的卡片，或所有可見卡片的圖標都不確定，rare_list 留空字串。`;
                 case 'ARMORED_MEWTWO_SCREEN':
                     return `${baseRules}
 
-這是一張「${ARMORED_MEWTWO_FILTER}」搜尋結果頁。只處理裝甲超夢數量，所有其他欄位都必須留空字串。
+這是一張「${ARMORED_MEWTWO_FILTER}」搜尋結果頁。只處理裝甲超夢數量，請省略其他欄位。
 
 【裝甲超夢辨識規則】
 1. 由上到下、每列由左到右，逐張檢查目前可見的寶可夢卡片，每張卡片最多計數 1 次。
@@ -2971,9 +2903,7 @@ ${outputTemplate}
 5. rare_list 必須只輸出一行，格式固定為「稀有裝甲超夢N隻」，N 為本張圖中清楚辨識到的裝甲超夢卡片數。例如清楚看到 4 隻時輸出：
    稀有裝甲超夢4隻
 6. 若沒有任何能清楚辨識的裝甲超夢，rare_list 留空字串。
-7. 此分支明確允許為 rare_list 辨識「裝甲超夢」外觀；通用規則中禁止輸出寶可夢名稱的限制不適用於這個 rare_list。
-
-除了 rare_list 之外，其餘欄位（包含 pokemon_list）都必須留空字串。`;
+7. 此分支明確允許為 rare_list 辨識「裝甲超夢」外觀；通用規則中禁止輸出寶可夢名稱的限制不適用於這個 rare_list。`;
                 case 'ETERNATUS_SCREEN':
                     return `${baseRules}
 
@@ -2984,7 +2914,7 @@ ${outputTemplate}
 2. 禁止只根據搜尋欄的「無極汰那」、暱稱、CP、頂部「寶可夢 (N)」、其他卡片或相鄰卡片推測持有數量。
 3. 若看不清楚寶可夢本體、卡片被遮擋、沒有可見卡片、只看到空搜尋結果，或無法確認物種，則不可計數。不得推算畫面外的寶可夢。
 4. 有清楚辨識到 N 隻（N > 0）時，rare_list 請僅輸出「稀有無極汰那N隻」，例如「稀有無極汰那3隻」；無法確認任何一隻時，rare_list 留空字串，禁止補 0。
-5. 此分支僅允許輸出 rare_list 中無極汰那的實際辨識數量；其他所有欄位（包含 pokemon_list、hundo_leg、legendary）全部留空字串。`;
+5. 此分支僅允許輸出 rare_list 中無極汰那的實際辨識數量；其餘欄位不得輸出。`;
                 case 'RESOURCE_SCREEN':
                     return `${baseRules}
 
@@ -3005,9 +2935,7 @@ ${outputTemplate}
 6. coin 只取商店上方金色皮卡丘寶可幣圖示旁的目前持有餘額，不取商品價格、GO Pass 售價、金額符號或手機電量；背包已滿時顯示的「升級包包 200」是購買價格，不是帳號持有寶可幣。
 7. greenpass 只取「特級對戰入場券」綠色票券那一格直屬的 x 數量；不能使用藍色遠距團體戰入場券、橘色一般團體戰入場券或誘餌模組的數量，也不能加總。
 
-${resourceTileRules}
-
-除了上述資源欄位之外，其餘欄位都必須留空字串。`;
+${resourceTileRules}`;
                 case 'SHOP_COIN_SCREEN':
                     return `${baseRules}
 
@@ -3015,7 +2943,7 @@ ${resourceTileRules}
 1. 找到商店最上方的金色皮卡丘頭像寶可幣圖示，讀取緊貼圖示右側的大型餘額數字，純數字填入 coin。
 2. 不要使用商品區價格、GO Pass 豪華版價格、貨幣符號（$／NT$）、儲值組合數字、活動日期、等級進度、手機電量或時間。
 3. 看不到圖示與餘額的直接對應或數字不可讀，就讓 coin=""。禁止猜測。
-4. header_type="none"，其他所有欄位（含 greenpass、item_bag、pokemon_list）留空字串。`;
+4. 僅輸出 coin。不要填入 greenpass、item_bag 或其他數量。`;
                 case 'ITEM_GREENPASS_SCREEN':
                     return `${baseRules}
 
@@ -3026,9 +2954,7 @@ ${resourceTileRules}
 4. coin 只能從商店的寶可幣餘額得知，這張道具圖不可推斷。
 5. 綠票名稱、圖示或 x 數字看不清楚，greenpass 留空，不可改用相鄰道具的數量。
 
-${resourceTileRules}
-
-除了 greenpass、masterball、rarecandy、item_bag 之外，其餘所有欄位（含 coin、pokemon_list）都必須留空字串。`;
+${resourceTileRules}`;
                 default:
                     return `${baseRules}
 
@@ -3852,11 +3778,13 @@ ${mappingLines}`;
         const runTrainerTeamScan = async ({
             apiKey,
             file,
+            originalDataUrl,
             screenshotIndex,
             statusUpdater
         } = {}) => {
-            const originalDataUrl = await fileToOriginalDataUrl(file);
-            const trainerTeamEvidenceDataUrl = await buildTrainerTeamEvidenceImage(originalDataUrl);
+            const trainerTeamEvidenceDataUrl = await buildTrainerTeamEvidenceImage(
+                await (originalDataUrl || fileToOriginalDataUrl(file))
+            );
             return requestTrainerTeamExtraction(
                 apiKey,
                 trainerTeamEvidenceDataUrl,
@@ -4363,9 +4291,8 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
             return normalizeStorageHeaderResult(raw);
         };
 
-        const verifyStorageHeader = async ({ apiKey, file, classification, statusUpdater, onRequest }) => {
+        const verifyStorageHeader = async ({ apiKey, originalDataUrl, classification, statusUpdater, onRequest }) => {
             if (!STORAGE_HEADER_IMAGE_TYPES.has(classification?.image_type)) return null;
-            const originalDataUrl = await fileToOriginalDataUrl(file);
             const headerDataUrl = await fileToStorageHeaderDataUrl(originalDataUrl);
             onRequest?.(false);
             let result = await requestStorageHeaderVerification(apiKey, headerDataUrl, statusUpdater, false);
@@ -4400,14 +4327,15 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
         };
 
         const requestSingleImageExtraction = async (apiKey, dataUrl, classification, extractionFields, statusUpdater, retryFields = [], diagnosticRequestType = 'ordinary_primary') => {
-            const isRareVisualScan = ['RARE_BACKGROUND_SCREEN', 'INK_BACKGROUND_SCREEN', 'ARMORED_MEWTWO_SCREEN', 'ETERNATUS_SCREEN', 'HUNDO_DYNAMAX_SCREEN'].includes(classification.image_type);
+            const isRareVisualScan = RARE_LIST_IMAGE_TYPES.has(classification.image_type);
             const isResourceVisualScan = ['SHOP_COIN_SCREEN', 'ITEM_GREENPASS_SCREEN', 'RESOURCE_SCREEN'].includes(classification.image_type);
             const requestOptions = {
                 imageDetail: (isRareVisualScan || isResourceVisualScan) ? HUNDO_SMART_IMAGE_DETAIL : AI_IMAGE_DETAIL,
                 diagnosticRequestType
             };
-            // The overview uses small two-row category counts; keep native pixels for extraction.
-            if (classification.image_type === 'CATEGORY_OVERVIEW_SCREEN') {
+            // Use more visual detail on the second look, including the search tab evidence.
+            if (retryFields.length || classification.image_type === 'CATEGORY_OVERVIEW_SCREEN'
+                || classification.image_type === 'SHINY_LEGENDARY_SCREEN') {
                 requestOptions.imageDetail = HUNDO_SMART_IMAGE_DETAIL;
             }
             if (isRareVisualScan) {
@@ -4415,14 +4343,16 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
                 requestOptions.reasoningEffort = HUNDO_SMART_REASONING_EFFORT;
             }
 
+            const schema = buildAiExtractionSchema(classification, extractionFields);
             const rawResult = await requestOpenAiJsonSchema(
                 apiKey,
                 buildAiExtractionPrompt({
                     ...classification,
+                    output_fields: schema.schema.required,
                     retry_fields: retryFields
                 }),
                 dataUrl,
-                classification.image_type === 'SHINY_LEGENDARY_SCREEN' ? SHINY_LEGENDARY_JSON_SCHEMA : OPENAI_EXTRACTION_JSON_SCHEMA,
+                schema,
                 statusUpdater,
                 requestOptions
             );
@@ -4492,6 +4422,7 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
 
         const extractSingleAiImage = async ({ apiKey, dataUrl, classification, imageIndex, progressIndex = imageIndex, totalFiles, updateStatus, overrideFields = null }) => {
             const diagnosticStartedAt = aiScanNow();
+            if (!dataUrl) throw new Error('此圖片無法讀取，請重新選取原圖。');
             const extractionFields = Array.isArray(overrideFields) && overrideFields.length > 0
                 ? [...new Set(overrideFields)]
                 : getAiExtractionFields(classification);
@@ -4509,7 +4440,7 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
             updateStatus(`${phaseLabels.extracting} ${progressLabel}`);
             const imageResult = await requestSingleImageExtraction(apiKey, dataUrl, classification, extractionFields, (attempt, maxRetries) => {
                 updateStatus(`${phaseLabels.extracting} ${progressLabel}（API 重試 ${attempt}/${maxRetries}）`);
-            }, [], overrideFields ? 'ordinary_recovery' : 'ordinary_primary');
+            }, overrideFields || [], overrideFields ? 'ordinary_recovery' : 'ordinary_primary');
 
             console.log({
                 imageIndex: imageIndex + 1,
@@ -4535,104 +4466,63 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
         );
 
         const runOrdinaryRecoveryBatch = async ({
-            apiKey,
-            dataUrls,
-            classifications,
-            taskResults = [],
-            statusWriter = setAiActionButtonStatus
+            apiKey, classifications, taskResults, recoveryImage, onProgress, onFailure, isCurrentRun
         }) => {
-            const primaryMergedResult = mergeTaskResultsIntoAiResult(taskResults);
-            const primaryCoverage = evaluateRequiredFieldCoverage(primaryMergedResult, classifications, taskResults);
-            const validationTargets = buildOrdinaryRecoveryTargets(primaryCoverage.missingWithScreens);
-            let completedCount = 0;
-            const totalTargets = validationTargets.length;
-            const settlements = await Promise.allSettled(validationTargets.map((target, progressIndex) =>
-                    extractSingleAiImage({
-                        apiKey,
-                        dataUrl: dataUrls[target.index],
+            const primary = mergeTaskResultsIntoAiResult(taskResults);
+            const coverage = evaluateRequiredFieldCoverage(primary, classifications, taskResults);
+            const targets = buildOrdinaryRecoveryTargets(coverage.missingWithScreens);
+            let completed = 0;
+            onProgress(0, targets.length);
+            const settlements = await Promise.allSettled(targets.map(async (target, progressIndex) => {
+                try {
+                    const dataUrl = await recoveryImage(target.index);
+                    if (!isCurrentRun()) return null;
+                    return await extractSingleAiImage({
+                        apiKey, dataUrl,
                         classification: classifications[target.index],
-                        imageIndex: target.index,
-                        progressIndex,
-                        totalFiles: totalTargets,
-                        updateStatus: (message) => {
-                            statusWriter(
-                                `<i class="fas fa-spinner fa-spin"></i> ${AI_SCAN_STATUS_LABEL} 缺漏欄位補掃 ${completedCount}/${totalTargets}｜${message}`
-                            );
-                        },
+                        imageIndex: target.index, progressIndex,
+                        totalFiles: targets.length,
+                        updateStatus: () => {},
                         overrideFields: target.fields
-                    }).then(result => {
-                        completedCount += 1;
-                        statusWriter(
-                            `<i class="fas fa-spinner fa-spin"></i> ${AI_SCAN_STATUS_LABEL} 缺漏欄位補掃 ${completedCount}/${totalTargets}`
-                        );
-                        return result;
-                    })
-                ));
-
-            const validationTaskResults = settlements
-                .filter(settlement => settlement.status === 'fulfilled')
-                .map(settlement => settlement.value);
-            const allResults = [...taskResults, ...validationTaskResults];
-            const mergedResult = mergeTaskResultsIntoAiResult(allResults);
-            const coverage = evaluateRequiredFieldCoverage(mergedResult, classifications, allResults);
-
-            return {
-                mergedResult,
-                coverage,
-                validationTaskResults,
-                allResults,
-                recoveryTargetCount: totalTargets
-            };
+                    });
+                } finally {
+                    onProgress(++completed, targets.length);
+                }
+            }));
+            const validationTaskResults = [];
+            settlements.forEach((settlement, index) => {
+                if (settlement.status === 'rejected') onFailure(targets[index], settlement.reason);
+                else if (settlement.value) validationTaskResults.push(settlement.value);
+            });
+            return { validationTaskResults, recoveryTargetCount: targets.length };
         };
 
         const runAiExtractionBatch = async ({
-            apiKey,
-            dataUrls,
-            classifications,
-            targetIndexes = [],
-            statusWriter = setAiActionButtonStatus
+            apiKey, dataUrls, classifications, onProgress, onFailure
         }) => {
-            if (targetIndexes.length === 0) return [];
-
-            let extractedCount = 0;
-            const totalTargets = targetIndexes.length;
-            const mergeLabel = '快速掃描統整中';
-
-            const settlements = await Promise.allSettled(targetIndexes.map((targetIndex, progressIndex) =>
-                extractSingleAiImage({
-                    apiKey,
-                    dataUrl: dataUrls[targetIndex],
-                    classification: classifications[targetIndex],
-                    imageIndex: targetIndex,
-                    progressIndex,
-                    totalFiles: totalTargets,
-                    updateStatus: (message) => {
-                        statusWriter(
-                            `<i class="fas fa-spinner fa-spin"></i> ${AI_SCAN_STATUS_LABEL} ${message}｜已擷取 ${extractedCount}/${totalTargets}`
-                        );
-                    }
-                }).then(result => {
-                    extractedCount += 1;
-                    statusWriter(
-                        `<i class="fas fa-spinner fa-spin"></i> ${AI_SCAN_STATUS_LABEL} ${mergeLabel}｜已擷取 ${extractedCount}/${totalTargets}`
-                    );
-                    return result;
-                })
-            ));
-            const results = settlements
-                .filter(settlement => settlement.status === 'fulfilled')
-                .map(settlement => settlement.value);
+            let completed = 0;
+            const indexes = classifications.flatMap((classification, index) =>
+                getAiExtractionFields(classification).length ? [index] : []
+            );
+            const settlements = await Promise.allSettled(indexes.map(async (index, progressIndex) => {
+                try {
+                    return await extractSingleAiImage({
+                        apiKey, dataUrl: dataUrls[index], classification: classifications[index],
+                        imageIndex: index, progressIndex, totalFiles: indexes.length,
+                        updateStatus: () => {}
+                    });
+                } finally {
+                    onProgress(++completed, indexes.length);
+                }
+            }));
+            const results = [];
+            settlements.forEach((settlement, i) => {
+                if (settlement.status === 'fulfilled') results.push(settlement.value);
+                else onFailure(indexes[i], settlement.reason);
+            });
             results.failedJobCount = settlements.length - results.length;
             return results;
         };
-
-        const quickScan = async ({ apiKey, dataUrls, classifications, statusWriter }) => runAiExtractionBatch({
-            apiKey,
-            dataUrls,
-            classifications,
-            targetIndexes: dataUrls.map((_, index) => index),
-            statusWriter
-        });
 
         window.autoScan = async function() {
             const apiKey = document.getElementById('openaiApiKey').value.trim();
@@ -4664,32 +4554,38 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
             try {
                 const helpers = globalThis.SmartHundoHelpers;
                 if (!helpers) throw new Error('智慧百神辨識元件未載入，請重新整理後再試。');
+                // Decode at most one pair ahead. The first API call needn't wait
+                // for the entire album, and a damaged image only fails its own slot.
+                const jobs = Array.from(files, (file, index) => ({ index, file }));
                 let preparedCount = 0;
-                const preparationStartedAt = aiScanNow();
-                progress.update('preparation', 0, totalFiles);
-                const jobs = await Promise.all(Array.from(files).map((file, index) =>
-                    (() => {
-                        const imageStartedAt = aiScanNow();
-                        return fileToResizedDataUrl(file).then(classificationDataUrl => {
-                        preparedCount += 1;
-                        diagnostics.images[index].preparation.duration_ms = aiScanNow() - imageStartedAt;
-                        diagnostics.images[index].preparation.succeeded = true;
-                        progress.update('preparation', preparedCount, totalFiles);
-                        return { index, file, classificationDataUrl };
-                        }, error => {
-                            diagnostics.images[index].preparation.duration_ms = aiScanNow() - imageStartedAt;
-                            diagnostics.images[index].failures.push(safeAiFailure(error, 'preparation'));
-                            throw error;
-                        });
-                    })()
-                ));
-                diagnostics.stage_duration_ms.preparation = aiScanNow() - preparationStartedAt;
-                progress.complete('preparation');
-                if (!isCurrentAutoScanRun(scanRunId)) return;
-
                 let classifiedCount = 0;
-                const classificationStartedAt = aiScanNow();
-                progress.update('classification', 0, totalFiles);
+                let preparationFailureCount = 0;
+                const prepareBatch = async start => {
+                    const before = aiScanNow();
+                    const batch = jobs.slice(start, start + AI_CLASSIFICATION_BATCH_SIZE);
+                    const prepared = await Promise.all(batch.map(async job => {
+                        const image = diagnostics.images[job.index];
+                        const imageStartedAt = aiScanNow();
+                        try {
+                            job.classificationDataUrl = await fileToResizedDataUrl(job.file);
+                            image.preparation.succeeded = true;
+                            return job;
+                        } catch (error) {
+                            image.failures.push(safeAiFailure(error, 'preparation'));
+                            preparationFailureCount += 1;
+                            return null;
+                        } finally {
+                            image.preparation.duration_ms = aiScanNow() - imageStartedAt;
+                            preparedCount += 1;
+                            if (activeAiScanDiagnostics === diagnostics) progress.update('preparation', preparedCount, totalFiles);
+                        }
+                    }));
+                    diagnostics.stage_duration_ms.preparation += aiScanNow() - before;
+                    if (activeAiScanDiagnostics === diagnostics && preparedCount === totalFiles) progress.complete('preparation');
+                    return prepared.filter(Boolean);
+                };
+                progress.update('preparation', 0, totalFiles);
+                let preparedBatch = prepareBatch(0);
                 const updateClassificationStatus = (message) => {
                     writeRunStatus(
                         `<i class="fas fa-spinner fa-spin"></i> ${AI_SCAN_STATUS_LABEL} ${message}｜已分類 ${classifiedCount}/${totalFiles}`
@@ -4701,7 +4597,13 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
                 const processedSmartIndexes = new Set();
                 let smartHundoDurationMs = 0;
                 for (let start = 0; start < jobs.length; start += AI_CLASSIFICATION_BATCH_SIZE) {
-                    const batch = jobs.slice(start, start + AI_CLASSIFICATION_BATCH_SIZE);
+                    const batch = await preparedBatch;
+                    if (!isCurrentAutoScanRun(scanRunId)) return;
+                    const next = start + AI_CLASSIFICATION_BATCH_SIZE;
+                    if (next < jobs.length) preparedBatch = prepareBatch(next);
+                    if (!batch.length) continue;
+                    const classificationStartedAt = aiScanNow();
+                    progress.update('classification', classifiedCount, totalFiles);
                     const batchSettlements = await Promise.allSettled(batch.map(job => {
                         const imageStartedAt = aiScanNow();
                         return classifySingleAiImage({
@@ -4726,6 +4628,7 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
                             throw error;
                         })
                     }));
+                    diagnostics.stage_duration_ms.classification += aiScanNow() - classificationStartedAt;
                     classificationSettlements.push(...batchSettlements);
                     diagnostics.classification_batches_completed += 1;
                     if (!isCurrentAutoScanRun(scanRunId)) return;
@@ -4781,13 +4684,18 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
                 const classifiedJobs = classificationSettlements
                     .filter(settlement => settlement.status === 'fulfilled')
                     .map(settlement => settlement.value);
-                const classificationFailureCount = classificationSettlements.length - classifiedJobs.length;
+                const classificationFailureCount = preparationFailureCount + classificationSettlements.length - classifiedJobs.length;
                 diagnostics.classified_files = classifiedJobs.length;
-                diagnostics.stage_duration_ms.classification = aiScanNow() - classificationStartedAt - smartHundoDurationMs;
                 diagnostics.stage_duration_ms.smart_hundo = smartHundoDurationMs;
                 progress.complete('classification');
                 if (!isCurrentAutoScanRun(scanRunId)) return;
 
+                if (preparationFailureCount === totalFiles) {
+                    writeRunStatus('圖片讀取失敗，請重新選取 PNG、JPEG、GIF 或 WebP 圖片。');
+                    diagnostics.total_duration_ms = aiScanNow() - scanStartedAt;
+                    publishAiScanDiagnostics(diagnostics);
+                    return;
+                }
                 const { normalJobs, smartHundoJobs } = helpers.partitionImageJobs(classifiedJobs);
                 const finalSmartIndexes = smartHundoJobs.map(job => job.index);
                 const smartInvariantHolds = (
@@ -4812,19 +4720,36 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
                 if (trainerTeamJobs.length > 0) {
                     trainerTeamScanId = beginTrainerTeamScan();
                 }
+                // Per-run cache. Capacity, category and trainer checks can share a
+                // read with the main request or a focused retry of the same image.
+                const originals = new Map();
+                const originalFor = job => {
+                    if (!originals.has(job.index)) originals.set(job.index, fileToOriginalDataUrl(job.file));
+                    return originals.get(job.index);
+                };
                 const normalDataUrls = await Promise.all(normalJobs.map(async job => {
-                    if (job.classification.image_type === 'CATEGORY_OVERVIEW_SCREEN') return fileToOriginalDataUrl(job.file);
-                    if (['RARE_BACKGROUND_SCREEN', 'INK_BACKGROUND_SCREEN', 'ETERNATUS_SCREEN', 'HUNDO_DYNAMAX_SCREEN', 'SHOP_COIN_SCREEN', 'ITEM_GREENPASS_SCREEN', 'RESOURCE_SCREEN'].includes(job.classification.image_type)) return fileToOriginalDataUrl(job.file);
-                    if (job.classification.image_type !== 'SHINY_LEGENDARY_SCREEN') return job.classificationDataUrl;
-                    const originalDataUrl = await fileToOriginalDataUrl(job.file);
-                    return fileToShinyLegendaryEvidenceDataUrl(originalDataUrl);
+                    const type = job.classification.image_type;
+                    try {
+                        if (type === 'SHINY_LEGENDARY_SCREEN') {
+                            return await fileToShinyLegendaryEvidenceDataUrl(await originalFor(job));
+                        }
+                        if (RARE_LIST_IMAGE_TYPES.has(type) || STORAGE_HEADER_IMAGE_TYPES.has(type)
+                            || type === 'SHOP_COIN_SCREEN') return await originalFor(job);
+                    } catch (error) {
+                        diagnostics.images[job.index].failures.push(safeAiFailure(error, 'original_image'));
+                        // A failed crop can use the full original. Never silently
+                        // downgrade a native-only scan to the classification thumbnail.
+                        return originalFor(job).catch(() => null);
+                    }
+                    return job.classificationDataUrl;
                 }));
+                if (!isCurrentAutoScanRun(scanRunId)) return;
                 const normalClassifications = normalJobs.map(job => job.classification);
                 const maxCategoryJobs = normalJobs
                     .filter(job => globalThis.MaxCategoryCountHelpers?.MAX_CATEGORY_IMAGE_TYPES.includes(job.classification.image_type));
                 // Run focused high-resolution checks concurrently with ordinary extraction.
                 const maxCategoryVerificationTask = Promise.allSettled(maxCategoryJobs.map(async job => {
-                    const originalDataUrl = await fileToOriginalDataUrl(job.file);
+                    const originalDataUrl = await originalFor(job);
                     return requestMaxCategoryCountVerification(apiKey, originalDataUrl, job.classification);
                 }));
                 const ordinaryPrimaryRequestCount = normalClassifications.filter(
@@ -4838,43 +4763,57 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
                     const primaryStartedAt = aiScanNow();
                     progress.update('ordinaryExtraction', 0, ordinaryPrimaryRequestCount);
                     if (storageCandidateCount > 0) progress.update('storageVerification', 0, storageCandidateCount);
-                    const storageStartedAt = aiScanNow();
+                    // Storage only owns poke_bag/item_bag, both excluded from
+                    // recovery. Only the final merge needs to await both branches.
                     let storageCompletedCount = 0;
-                    const [taskResults, storageSettlements] = await Promise.all([
-                        quickScan({
-                            apiKey,
-                            dataUrls: normalDataUrls,
-                            classifications: normalClassifications,
-                            statusWriter: () => progress.update(
-                                'ordinaryExtraction',
-                                0,
-                                ordinaryPrimaryRequestCount
-                            )
-                        }),
-                        Promise.allSettled(normalJobs.map((job, normalIndex) => {
-                            const storageImageStartedAt = aiScanNow();
-                            return verifyStorageHeader({
-                            apiKey,
-                            file: job.file,
-                            classification: job.classification,
-                            statusUpdater: null,
-                            onRequest: structuralRetry => {
-                                diagnostics.storage_verification_request_count += 1;
-                                if (structuralRetry) diagnostics.storage_structural_retry_count += 1;
-                                const storageDiagnostic = diagnostics.images[job.index].storage;
-                                storageDiagnostic.request_count += 1;
-                                if (structuralRetry) storageDiagnostic.structural_retry_used = true;
-                            }
-                        }).then(result => {
-                            diagnostics.images[job.index].storage.duration_ms = aiScanNow() - storageImageStartedAt;
-                            if (STORAGE_HEADER_IMAGE_TYPES.has(normalClassifications[normalIndex]?.image_type)) {
-                                storageCompletedCount += 1;
-                                progress.update('storageVerification', storageCompletedCount, storageCandidateCount);
-                            }
-                            return { normalIndex, result };
-                        });
-                        }))
-                    ]);
+                    const storageStartedAt = aiScanNow();
+                    const storageTask = Promise.allSettled(normalJobs.map(async job => {
+                        if (!STORAGE_HEADER_IMAGE_TYPES.has(job.classification.image_type)) return null;
+                        const startedAt = aiScanNow();
+                        const image = diagnostics.images[job.index];
+                        try {
+                            return await verifyStorageHeader({
+                                apiKey,
+                                originalDataUrl: await originalFor(job),
+                                classification: job.classification,
+                                statusUpdater: null,
+                                onRequest: structuralRetry => {
+                                    diagnostics.storage_verification_request_count += 1;
+                                    image.storage.request_count += 1;
+                                    if (structuralRetry) {
+                                        diagnostics.storage_structural_retry_count += 1;
+                                        image.storage.structural_retry_used = true;
+                                    }
+                                }
+                            });
+                        } catch (error) {
+                            image.failures.push(safeAiFailure(error, 'storage_verification'));
+                            throw error;
+                        } finally {
+                            image.storage.duration_ms = aiScanNow() - startedAt;
+                            progress.update('storageVerification', ++storageCompletedCount, storageCandidateCount);
+                        }
+                    })).then(results => {
+                        if (storageCandidateCount) diagnostics.stage_duration_ms.storage_verification = aiScanNow() - storageStartedAt;
+                        progress.complete('storageVerification');
+                        return results;
+                    });
+                    const taskResults = await runAiExtractionBatch({
+                        apiKey,
+                        dataUrls: normalDataUrls,
+                        classifications: normalClassifications,
+                        onProgress: (current, total) => progress.update('ordinaryExtraction', current, total),
+                        onFailure: (index, error) => {
+                            const image = diagnostics.images[normalJobs[index].index];
+                            image.failures.push(safeAiFailure(error, 'ordinary_primary'));
+                            image.ordinary.applicable = true;
+                            image.ordinary.expected_fields = getAiExtractionFields(normalClassifications[index]);
+                        }
+                    });
+                    diagnostics.ordinary_primary_request_count = ordinaryPrimaryRequestCount;
+                    diagnostics.stage_duration_ms.ordinary_primary = aiScanNow() - primaryStartedAt;
+                    progress.complete('ordinaryExtraction');
+                    if (!isCurrentAutoScanRun(scanRunId)) return null;
                     taskResults.forEach(result => {
                         const actualIndex = normalJobs[result.imageIndex]?.index;
                         const ordinary = diagnostics.images[actualIndex]?.ordinary;
@@ -4885,22 +4824,44 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
                         ordinary.primary_result = sanitizeAiScanDiagnostics(result.imageResult);
                         ordinary.missing_after_primary = [...(result.missingFields || [])];
                     });
+                    const recoveryStartedAt = aiScanNow();
+                    const recoveryTask = runOrdinaryRecoveryBatch({
+                        apiKey, classifications: normalClassifications, taskResults,
+                        recoveryImage: index => originalFor(normalJobs[index]).catch(() => normalDataUrls[index]),
+                        isCurrentRun: () => isCurrentAutoScanRun(scanRunId),
+                        onProgress: (current, total) => progress.update('ordinaryRecovery', current, total),
+                        onFailure: (target, error) => {
+                            const image = diagnostics.images[normalJobs[target.index].index];
+                            image.failures.push(safeAiFailure(error, 'ordinary_recovery'));
+                            image.ordinary.recovery_triggered = true;
+                            image.ordinary.recovery_fields = [...target.fields];
+                        }
+                    }).then(result => {
+                        if (result.recoveryTargetCount) diagnostics.stage_duration_ms.ordinary_recovery = aiScanNow() - recoveryStartedAt;
+                        progress.complete('ordinaryRecovery');
+                        return result;
+                    });
+                    const [storageSettlements, recovery, maxCategorySettlements] = await Promise.all([
+                        storageTask, recoveryTask, maxCategoryVerificationTask
+                    ]);
+                    if (!isCurrentAutoScanRun(scanRunId)) return null;
                     const storageRecords = [];
                     storageSettlements.forEach((settlement, normalIndex) => {
                         if (!STORAGE_HEADER_IMAGE_TYPES.has(normalClassifications[normalIndex]?.image_type)) return;
                         const actualIndex = normalJobs[normalIndex].index;
-                        const imageResult = taskResults.find(result => result.imageIndex === normalIndex)?.imageResult;
-                        if (!imageResult) return;
+                        // An independently verified header is still evidence when
+                        // the ordinary request for the same image failed.
+                        const imageResult = taskResults.find(result => result.imageIndex === normalIndex)?.imageResult || {};
                         const primaryEvidence = imageResult.storage_primary_evidence || {};
                         const record = {
                             image_index: actualIndex + 1,
                             poke_bag_candidate: imageResult.poke_bag ? { value: imageResult.poke_bag, raw_pair: primaryEvidence.poke_bag_raw, image_index: actualIndex + 1 } : null,
                             item_bag_candidate: imageResult.item_bag ? { value: imageResult.item_bag, raw_pair: primaryEvidence.item_bag_raw, image_index: actualIndex + 1 } : null,
-                            verification_status: settlement.status === 'rejected' ? 'request_failed' : (settlement.value?.result?.status || 'unreadable'),
+                            verification_status: settlement.status === 'rejected' ? 'request_failed' : (settlement.value?.status || 'unreadable'),
                             verification: null
                         };
-                        const verified = settlement.status === 'fulfilled' ? settlement.value?.result : null;
-                        if (verified?.status === 'verified') {
+                        const verified = settlement.status === 'fulfilled' ? settlement.value : null;
+                        if (verified?.status === 'verified' && verified.structurally_complete) {
                             const field = verified.header_type === 'pokemon' ? 'poke_bag' : 'item_bag';
                             record.verification = { field, value: verified[field], raw_pair: verified.raw_pair, label: verified.relevant_header_label, image_index: actualIndex + 1 };
                         }
@@ -4918,28 +4879,14 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
                         poke_bag: reconcileStorageEvidence(storageRecords, 'poke_bag'),
                         item_bag: reconcileStorageEvidence(storageRecords, 'item_bag')
                     };
-                    for (const field of ['poke_bag', 'item_bag']) {
-                        const decision = storageDecisions[field];
-                        if (!decision.accepted_value) continue;
-                        const target = taskResults.find(result => STORAGE_HEADER_IMAGE_TYPES.has(result.imageResult.image_type));
-                        if (target) target.imageResult[field] = decision.accepted_value;
-                    }
                     diagnostics.storage_reconciliation = sanitizeAiScanDiagnostics(storageDecisions);
-                    diagnostics.ordinary_primary_request_count = ordinaryPrimaryRequestCount;
-                    diagnostics.stage_duration_ms.ordinary_primary = aiScanNow() - primaryStartedAt;
-                    diagnostics.stage_duration_ms.storage_verification = aiScanNow() - storageStartedAt;
-                    progress.complete('ordinaryExtraction');
-                    progress.complete('storageVerification');
-                    if (!isCurrentAutoScanRun(scanRunId)) return null;
-                    const recoveryStartedAt = aiScanNow();
-                    const validationResult = await runOrdinaryRecoveryBatch({
-                        apiKey,
-                        dataUrls: normalDataUrls,
-                        classifications: normalClassifications,
-                        taskResults,
-                        statusWriter: () => progress.update('ordinaryRecovery', 0, normalJobs.length)
-                    });
-                    const maxCategorySettlements = await maxCategoryVerificationTask;
+                    const allResults = [...taskResults, ...recovery.validationTaskResults];
+                    const validationResult = {
+                        ...recovery, allResults, mergedResult: mergeTaskResultsIntoAiResult(allResults)
+                    };
+                    for (const [field, decision] of Object.entries(storageDecisions)) {
+                        validationResult.mergedResult[field] = decision.accepted_value;
+                    }
                     const maxCategoryRecords = maxCategoryJobs.map((job, index) => {
                         const settlement = maxCategorySettlements[index];
                         const record = settlement.status === 'fulfilled'
@@ -4973,7 +4920,6 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
                     );
                     diagnostics.max_category_count_decision = sanitizeAiScanDiagnostics(maxCategoryDecision);
                     diagnostics.ordinary_recovery_request_count = validationResult.recoveryTargetCount;
-                    diagnostics.stage_duration_ms.ordinary_recovery = aiScanNow() - recoveryStartedAt;
                     validationResult.validationTaskResults.forEach(result => {
                         const actualIndex = normalJobs[result.imageIndex]?.index;
                         const ordinary = diagnostics.images[actualIndex]?.ordinary;
@@ -4985,14 +4931,12 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
                     });
                     normalJobs.forEach((job, normalIndex) => {
                         const ordinary = diagnostics.images[job.index].ordinary;
-                        ordinary.final_result = sanitizeAiScanDiagnostics(
-                            mergeTaskResultsIntoAiResult([
-                                ...taskResults.filter(result => result.imageIndex === normalIndex),
-                                ...validationResult.validationTaskResults.filter(result => result.imageIndex === normalIndex)
-                            ])
-                        );
+                        const final = mergeTaskResultsIntoAiResult(allResults.filter(result => result.imageIndex === normalIndex));
+                        for (const [field, decision] of Object.entries(storageDecisions)) {
+                            if (decision.accepted_source_image_index === job.index + 1) final[field] = decision.accepted_value;
+                        }
+                        ordinary.final_result = sanitizeAiScanDiagnostics(final);
                     });
-                    progress.complete('ordinaryRecovery');
                     return {
                         ...validationResult,
                         storageDecisions,
@@ -5007,7 +4951,7 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
                     diagnostics.images[job.index].trainer_team.applicable = true;
                     return runTrainerTeamScan({
                         apiKey,
-                        file: job.file,
+                        originalDataUrl: originalFor(job),
                         screenshotIndex: job.index,
                         statusUpdater: null
                     }).then(result => {
@@ -5019,18 +4963,16 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
                         throw error;
                     });
                 });
-                const settlements = await Promise.allSettled([
-                    normalTask,
-                    ...trainerTeamTasks
-                ]);
-                diagnostics.stage_duration_ms.trainer_team = trainerTeamJobs.length > 0
-                    ? aiScanNow() - parallelTasksStartedAt
-                    : 0;
+                const trainerTask = Promise.allSettled(trainerTeamTasks).then(results => {
+                    if (trainerTeamJobs.length) diagnostics.stage_duration_ms.trainer_team = aiScanNow() - parallelTasksStartedAt;
+                    progress.complete('trainerTeam');
+                    return results;
+                });
+                const [normalSettlement, trainerSettlement] = await Promise.allSettled([normalTask, trainerTask]);
+                const trainerTeamSettlements = trainerSettlement.status === 'fulfilled'
+                    ? trainerSettlement.value : trainerTeamJobs.map(() => trainerSettlement);
                 progress.complete('smartHundoFormVerification');
                 progress.complete('smartHundo');
-                progress.complete('trainerTeam');
-                const normalSettlement = settlements[0];
-                const trainerTeamSettlements = settlements.slice(1);
                 if (!isCurrentAutoScanRun(scanRunId)) return;
                 const normalFailureCount = normalSettlement.status === 'rejected'
                     ? normalJobs.length
@@ -5369,11 +5311,6 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
                 if (finalCoverage.missingWithScreens.length > 0) {
                     missingMessages.push(`已有對應截圖但重檢後仍無法確認：${finalCoverage.missingWithScreens.map(({ field }) => AI_FIELD_LABELS[field] || field).join('、')}`);
                 }
-                if (missingMessages.length > 0) {
-                    if (!isCurrentAutoScanRun(scanRunId)) return;
-                    console.warn('AI required field validation result:', finalCoverage);
-                    alert(`以下欄位已逐一驗證，但本次仍未能自動填入：\n${missingMessages.join('\n')}`);
-                }
                 const smartFailureCount = smartSettlements.filter(settlement => settlement.status === 'rejected').length;
                 const totalFailureCount = classificationFailureCount + normalFailureCount + smartFailureCount;
                 diagnostics.stage_duration_ms.final_merge = aiScanNow() - finalMergeStartedAt;
@@ -5383,8 +5320,13 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
                     image.final_applied_fields = Object.fromEntries(fields.map(field => [field, countReconciliation.result[field] ?? '']));
                 });
                 if (isCurrentAutoScanRun(scanRunId)) publishAiScanDiagnostics(diagnostics);
+                if (missingMessages.length > 0) {
+                    if (!isCurrentAutoScanRun(scanRunId)) return;
+                    console.warn('AI required field validation result:', finalCoverage);
+                    alert(`以下欄位已逐一驗證，但本次仍未能自動填入：\n${missingMessages.join('\n')}`);
+                }
                 if (totalFailureCount > 0) {
-                    const firstFailure = diagnostics.images.flatMap(image => image.failures)[0];
+                    const firstFailure = diagnostics.images.flatMap(image => image.failures).find(failure => failure.stage === 'classification');
                     const hint = classifiedJobs.length === 0 && firstFailure ? `｜${formatAiTransportFailure(firstFailure)}` : '';
                     writeRunStatus(`<i class="fas fa-exclamation-triangle text-amber-600"></i> 掃描完成，但有 ${totalFailureCount} 張失敗；成功結果已保留${hint}`);
                 } else if (smartHundoJobs.length === 0) {
@@ -5393,12 +5335,12 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
             } catch (error) {
                 if (!isCurrentAutoScanRun(scanRunId)) return;
                 const failureExplanation = formatAiTransportFailure(error);
-                alert(failureExplanation);
                 const summary = safeSmartHundoErrorSummary(error, 'auto_scan', 'auto_scan_failed');
                 console.warn('AI scan failed', summary);
                 diagnostics.total_duration_ms = aiScanNow() - scanStartedAt;
                 diagnostics.failure = safeAiFailure(error, 'auto_scan');
                 publishAiScanDiagnostics(diagnostics);
+                alert(failureExplanation);
                 const failureStatus = `<i class="fas fa-exclamation-triangle text-red-600"></i> ${AI_SCAN_STATUS_LABEL} 失敗：${failureExplanation}`;
                 if (smartSessionId) {
                     if (isCurrentSmartRun()) setSmartHundoStatus(smartSessionId, failureStatus);
@@ -5678,9 +5620,22 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
 </head>
 <body class="bg-gray-50 text-gray-800 min-h-screen">
     <header class="bg-white border-b p-4 sticky top-0 z-50 shadow-sm flex justify-between items-center flex-wrap gap-2">
-        <h1 class="text-xl font-bold flex items-center gap-2 text-indigo-800">
-            <i class="fas fa-shield-alt"></i> 寶可夢進銷存 V94 極致旗艦版
-        </h1>
+        <!-- 此時間隨版本更新，與庫存同步或頁面載入時間無關。 -->
+        <div class="flex items-start gap-2 min-w-0 max-w-full">
+            <i class="fas fa-shield-alt mt-1 text-xl text-indigo-800" aria-hidden="true"></i>
+            <div class="min-w-0">
+                <h1 class="flex flex-wrap items-center gap-x-2 gap-y-1 text-lg min-[375px]:text-xl font-bold text-indigo-800">
+                    <span>寶可夢進銷存</span>
+                    <span id="appVersion" class="rounded-md bg-indigo-50 px-2 py-0.5 text-sm font-bold text-indigo-700 ring-1 ring-inset ring-indigo-200">V95</span>
+                    <span>極致旗艦版</span>
+                </h1>
+                <p id="versionUpdated" class="mt-1 flex flex-wrap items-baseline gap-x-1.5 text-xs font-medium text-slate-600">
+                    <span>更新時間</span>
+                    <time class="whitespace-nowrap tabular-nums" datetime="2026-12-24T18:14+08:00">2026/12/24 18:14</time>
+                    <span>（台灣時間）</span>
+                </p>
+            </div>
+        </div>
         <details class="w-full sm:w-auto max-w-full" aria-label="系統連線設定">
             <summary class="cursor-pointer select-none list-none bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-sm hover:bg-indigo-800 transition text-center">⚙️ 系統設定</summary>
             <div class="mt-3 flex gap-2 items-start flex-wrap justify-end max-w-full rounded-lg border border-indigo-100 bg-indigo-50/50 p-3">

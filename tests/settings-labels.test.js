@@ -60,3 +60,18 @@ assert.match(
 );
 
 console.log('settings label regression tests passed');
+
+// The installed version stays visible even when Firebase or the network is unavailable.
+const header = html.match(/<header\b[^>]*>([\s\S]*?)<\/header>/)[1];
+const heading = header.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/)[1];
+const version = heading.match(/id="appVersion"[^>]*>(V\d+(?:\.\d+)*)<\/span>/)[1];
+assert.equal((html.match(/id="appVersion"/g) || []).length, 1);
+assert(html.includes('<title>寶可夢進銷存 ' + version + ' 極致旗艦版</title>'));
+const stamp = header.match(/<p id="versionUpdated"[^>]*>([\s\S]*?)<\/p>/)[1];
+assert(header.indexOf('</h1>') < header.indexOf(stamp) && header.indexOf(stamp) < header.indexOf('<details'));
+assert(stamp.includes('更新時間') && stamp.includes('台灣時間'));
+const [, iso, shown] = stamp.match(/<time\b[^>]*datetime="([^"]+)">([^<]+)<\/time>/);
+assert.match(iso, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}\+08:00$/);
+const taipei = new Date(Date.parse(iso) + 8 * 60 * 60 * 1000);
+assert.equal(shown, taipei.toISOString().slice(0, 16).replace(/-/g, '/').replace('T', ' '));
+console.log('Version and Taiwan update time regression tests passed');

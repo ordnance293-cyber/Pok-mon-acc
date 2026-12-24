@@ -26,14 +26,15 @@ assert.match(extractionPrompt, /空心／只有輪廓 X 型圖標/);
 assert.match(extractionPrompt, /嚴禁依寶可夢種類/);
 assert.match(extractionPrompt, /每隻寶可夢單獨確認 X 型圖標/);
 assert.match(extractionPrompt, /若全部可見卡片都看不清型態或名稱，rare_list 留空/);
-assert.match(extractionPrompt, /pokemon_list 及其餘欄位全部留空字串/);
+assert.match(extractionPrompt, /禁止輸出 pokemon_list 及其餘欄位/);
 assert.match(source, /HUNDO_DYNAMAX_SCREEN: \['rare_list'\]/);
 assert.match(source, /HUNDO_DYNAMAX_SCREEN: 1/);
 assert.match(source, /normalizeHundoDynamaxList\(result\?\.rare_list\)/);
 assert.match(source, /mergeHundoDynamaxLists\(hundoDynamaxLists\)/);
 assert.match(source, /RARE_LIST_IMAGE_TYPES = new Set\(\[[^\]]*'HUNDO_DYNAMAX_SCREEN'\]\)/);
-assert.match(source, /const isRareVisualScan = \[[^\]]*'HUNDO_DYNAMAX_SCREEN'\]\.includes/);
-assert.match(source, /\['RARE_BACKGROUND_SCREEN', 'INK_BACKGROUND_SCREEN', 'ETERNATUS_SCREEN', 'HUNDO_DYNAMAX_SCREEN', 'SHOP_COIN_SCREEN', 'ITEM_GREENPASS_SCREEN', 'RESOURCE_SCREEN'\]\.includes\(job\.classification\.image_type\)/);
+assert(source.includes('const isRareVisualScan = RARE_LIST_IMAGE_TYPES.has(classification.image_type);'));
+assert.match(source, /RARE_LIST_IMAGE_TYPES = new Set\(\['RARE_BACKGROUND_SCREEN', 'INK_BACKGROUND_SCREEN', 'ARMORED_MEWTWO_SCREEN', 'ETERNATUS_SCREEN', 'HUNDO_DYNAMAX_SCREEN'\]\)/);
+assert.match(source, /if \(RARE_LIST_IMAGE_TYPES\.has\(type\)[^;]+return await originalFor\(job\);/);
 assert.match(source, /mergeRareListSections\(input\.value, normalizedValue\)/);
 assert.match(source, /copySimpleText\('4\*&極巨化,超極巨化', this\)[^>]*>百超極巨<\/button>/);
 

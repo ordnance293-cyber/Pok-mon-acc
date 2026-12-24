@@ -43,7 +43,7 @@ for (const phrase of ['coin', '金色皮卡丘', 'GO Pass', '手機電量', 'gre
 for (const phrase of ['greenpass', '特級對戰入場券', '遠距團體戰入場券', '團體戰入場券', 'item_bag']) {
   assert(passPrompt.includes(phrase), 'green pass extraction safeguard missing: ' + phrase);
 }
-assert(shopPrompt.includes('header_type="none"'));
+assert(shopPrompt.includes('僅輸出 coin') && !shopPrompt.includes('header_type'));
 assert(passPrompt.includes('header_type="item"'));
 
 const allowedFields = between('const AI_IMAGE_TYPE_ALLOWED_FIELDS =', 'const AI_EXPECTED_FIELDS_BY_IMAGE_TYPE =');
@@ -57,7 +57,7 @@ assert(source.includes("STORAGE_HEADER_IMAGE_TYPES = new Set(['RESOURCE_SCREEN',
 const request = between('const requestSingleImageExtraction =', 'const classifySingleAiImage =');
 assert(request.includes('isResourceVisualScan'), 'focused resources should use high-detail extraction');
 assert(request.includes('(isRareVisualScan || isResourceVisualScan) ? HUNDO_SMART_IMAGE_DETAIL : AI_IMAGE_DETAIL'));
-assert(source.includes("'SHOP_COIN_SCREEN', 'ITEM_GREENPASS_SCREEN', 'RESOURCE_SCREEN'].includes(job.classification.image_type)"),
+assert(/STORAGE_HEADER_IMAGE_TYPES\.has\(type\)\s+\|\| type === 'SHOP_COIN_SCREEN'\) return await originalFor\(job\);/.test(source),
   'resource extraction must preserve original screenshot resolution');
 
 const generic = passPrompt.includes('這是一張 Pokémon GO「道具」背包畫面');

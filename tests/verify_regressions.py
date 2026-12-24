@@ -30,11 +30,11 @@ MANUAL_V2_ACCEPTANCE_DOC = ROOT / "docs" / "manual-tests" / "smart-hundo-state-p
 MANUAL_V1_FORM_ACCEPTANCE_DOC = ROOT / "docs" / "manual-tests" / "smart-hundo-form-recognition-v1.md"
 FORM_VERIFIER_MANUAL_ACCEPTANCE_DOC = ROOT / "docs" / "manual-tests" / "smart-hundo-crop-form-verifier-v2.md"
 # These snapshots intentionally move when the ordinary prompt contract is
-# deliberately revised; this version also includes the dedicated exact-query Eternatus recognition route.
-CLASSIFICATION_PROMPT_HASH = "6a5b7eb5480f650422b3532b7d2be0990862208fb810634775b4909f1171cc02"
-CLASSIFICATION_PROMPT_LENGTH = 4468
-EXTRACTION_PROMPT_HASH = "b586c68679e0b6af7376857fb43254a838f013b4c4399395bc4a865c8eeb96de"
-EXTRACTION_PROMPT_LENGTH = 9916
+# deliberately revised. Includes item tile classification and field-specific extraction.
+CLASSIFICATION_PROMPT_HASH = "5e1091f91d5f7c7bd56c2bd0f968421c0b5dd89e971d6f3198da0cfeba10425f"
+CLASSIFICATION_PROMPT_LENGTH = 4730
+EXTRACTION_PROMPT_HASH = "0749dda0109499e8b2cabe5a51e9f6f44dca66cbb9ec5bec48d71bc6efc49507"
+EXTRACTION_PROMPT_LENGTH = 10013
 RESIZED_IMAGE_FUNCTION_HASH = "c4baf69d9b7a67771b356642bf549806254fe48a676952986150eb616a93daf4"
 RESIZED_IMAGE_FUNCTION_LENGTH = 1276
 SAVE_ACCOUNT_HASH = "00665082a6a1c36db4f891c3dcb6cde2ed14dbbcfb14347be47550a7c390d4da"
@@ -653,13 +653,13 @@ def main() -> int:
             SMART_HUNDO_SCHEMA_HASH,
             SMART_HUNDO_SCHEMA_LENGTH,
         )),
-        ("ordinary classification prompt matches approved Eternatus extension", lambda: assert_snapshot(
+        ("ordinary classification prompt retains item and exact-query routing", lambda: assert_snapshot(
             "ordinary classification prompt",
             classification_prompt,
             CLASSIFICATION_PROMPT_HASH,
             CLASSIFICATION_PROMPT_LENGTH,
         )),
-        ("ordinary extraction prompt matches approved Eternatus extension", lambda: assert_snapshot(
+        ("ordinary extraction prompt matches focused output contract", lambda: assert_snapshot(
             "ordinary extraction prompt",
             extraction_prompt,
             EXTRACTION_PROMPT_HASH,
@@ -962,6 +962,13 @@ def main() -> int:
     blocked: list[str] = []
     node_executable = shutil.which("node")
     node_tests = (
+        ("focused scan integration tests", ROOT / "tests" / "ai-scan-focused.test.js"),
+        ("storage verification tests", ROOT / "tests" / "storage-capacity-recognition.test.js"),
+        ("shiny legendary count tests", ROOT / "tests" / "shiny-legendary-count.test.js"),
+        ("item tile count tests", ROOT / "tests" / "item-masterball-rarecandy-recognition.test.js"),
+        ("scan request budget tests", ROOT / "tests" / "ai-scan-pipeline.test.js"),
+        ("scan diagnostics tests", ROOT / "tests" / "ai-scan-diagnostics.test.js"),
+        ("Smart Hundo scan priority tests", ROOT / "tests" / "smart-hundo-priority-scan.test.js"),
         ("Smart Hundo assembled runtime prompt tests", ROOT / "tests" / "smart-hundo-visual-rules.test.js"),
         ("position-first deterministic tests", ROOT / "tests" / "smart-hundo-position-first.test.js"),
         ("sold-account cleanup tests", SOLD_CLEANUP_TEST),

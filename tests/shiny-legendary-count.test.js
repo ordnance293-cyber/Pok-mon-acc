@@ -23,6 +23,8 @@ assert.strictEqual(evidence('49').shiny_leg, '');
 for (const raw of ['CP 49', '9/12', '12:49', '']) assert.strictEqual(evidence(raw).shiny_leg, '');
 assert.strictEqual(evidence('（ ４９ ）').shiny_leg, '49');
 assert.strictEqual(evidence('（０）').shiny_leg, '0');
+assert.strictEqual(evidence('寶可夢（１，２３４）').shiny_leg, '1234');
+assert.strictEqual(evidence('寶可夢（１２，３４）').shiny_leg, '');
 
 const productionEvidence = evidence('寶可夢 (17)');
 assert.strictEqual(productionEvidence.shiny_leg, '17');
@@ -84,6 +86,8 @@ const integration = {
   AI_AUTOFILL_FIELD_TO_INPUT: { shiny: 'st_shiny', shiny_leg: 'st_shiny_leg', poke_bag: 'st_poke_bag' },
   STORAGE_CAPACITY_AI_OWNED_INPUT_IDS: new Set(['st_poke_bag', 'st_item_bag']),
   storageCapacityAiValueOwnership: new Map(),
+  MAX_CATEGORY_AI_OWNED_INPUT_IDS: new Set(['st_dyna', 'st_giga']),
+  maxCategoryAiValueOwnership: new Map(),
   buildEmptyMergedAiResult: () => ({ shiny: '', shiny_leg: '', poke_bag: '', pokemon_list: '' }),
   buildEmptyAiResult: () => ({ shiny: '', shiny_leg: '', poke_bag: '', pokemon_list: '' }),
   normalizePokemonList: value => value,
@@ -126,5 +130,5 @@ assert.strictEqual(inputs.get('st_shiny').value, '43');
 assert.strictEqual(inputs.get('st_shiny_leg').value, '17');
 assert.strictEqual(inputs.get('st_poke_bag').value, '500');
 assert(source.includes("canvas.toDataURL('image/png')"));
-assert(source.includes("classification.image_type !== 'SHINY_LEGENDARY_SCREEN'"));
+assert.match(source, /if \(type === 'SHINY_LEGENDARY_SCREEN'\) \{\s+return await fileToShinyLegendaryEvidenceDataUrl\(await originalFor\(job\)\);/);
 console.log('Shiny legendary evidence and consistency tests passed; 0 live OpenAI requests.');
