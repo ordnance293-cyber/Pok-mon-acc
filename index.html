@@ -3,11 +3,92 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>寶可夢進銷存 V95 極致旗艦版</title>
+    <title>寶可夢進銷存 V96 極致旗艦版</title>
     <!-- UI release marker: ink-background-button-v2; verify deployed HTML contains this marker. -->
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     
+    <style>
+        .search-shortcut {
+            flex: none;
+            white-space: nowrap;
+            background: #fff;
+            color: #1d4ed8;
+            border: 1px solid #bfdbfe;
+            border-radius: 9999px;
+            padding: .375rem .75rem;
+            font-size: 11px;
+            font-weight: 700;
+            line-height: 1.5;
+            box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
+            touch-action: manipulation;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .search-shortcut:hover { border-color: #60a5fa; }
+        .search-shortcut:active { border-color: #2563eb; }
+        .search-shortcut:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+        #searchCopyStatus {
+            position: fixed;
+            z-index: 60;
+            bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+            left: 50%;
+            transform: translateX(-50%);
+            pointer-events: none;
+            white-space: nowrap;
+            border-radius: 9999px;
+            padding: .5rem 1rem;
+            background: #1e293b;
+            color: white;
+            font-size: .875rem;
+        }
+        #searchCopyStatus:empty { opacity: 0; }
+    </style>
+    <script id="searchShortcutCopy">
+        (() => {
+            let latest = 0;
+            let hideTimer;
+
+            function fallbackCopy(text) {
+                const previous = document.activeElement;
+                const area = document.createElement('textarea');
+                area.readOnly = true;
+                area.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px;pointer-events:none';
+                area.value = text;
+                document.body.appendChild(area);
+                try {
+                    area.focus({ preventScroll: true });
+                    area.select();
+                    area.setSelectionRange(0, text.length);
+                    return document.execCommand('copy');
+                } catch {
+                    return false;
+                } finally {
+                    area.remove();
+                    previous?.focus?.({ preventScroll: true });
+                }
+            }
+
+            window.copySimpleText = async function(txt, btn) {
+                const request = ++latest;
+                const status = document.getElementById('searchCopyStatus');
+                clearTimeout(hideTimer);
+                status.textContent = '';
+                let copied = false;
+                try {
+                    if (navigator.clipboard?.writeText) {
+                        await navigator.clipboard.writeText(txt);
+                        copied = true;
+                    }
+                } catch {
+                    // 瀏覽器拒絕剪貼簿權限時，僅替最後一次點按嘗試備用複製。
+                }
+                if (request !== latest) return;
+                if (!copied) copied = fallbackCopy(txt);
+                status.textContent = copied ? '已複製「' + btn.textContent + '」' : '複製失敗，請再試一次';
+                hideTimer = setTimeout(() => { status.textContent = ''; }, 1200);
+            };
+        })();
+    </script>
     <script src="smart-hundo-visual-rules.js"></script>
     <script src="smart-hundo-helpers.js"></script>
     <script src="rare-bg-scan-helpers.js"></script>
@@ -5610,15 +5691,10 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
                 setTimeout(() => { btn.innerHTML = oldT; }, 900);
             }
         };
-
-        window.copySimpleText = function(txt, btn) {
-            const area = document.getElementById('hiddenCopyArea'); area.style.display = 'block'; area.value = txt;
-            area.select(); document.execCommand('copy'); area.style.display = 'none';
-            const oldT = btn.innerHTML; btn.innerHTML = '✅'; setTimeout(() => btn.innerHTML = oldT, 1200);
-        };
     </script>
 </head>
 <body class="bg-gray-50 text-gray-800 min-h-screen">
+    <div id="searchCopyStatus" role="status" aria-atomic="true"></div>
     <header class="bg-white border-b p-4 sticky top-0 z-50 shadow-sm flex justify-between items-center flex-wrap gap-2">
         <!-- 此時間隨版本更新，與庫存同步或頁面載入時間無關。 -->
         <div class="flex items-start gap-2 min-w-0 max-w-full">
@@ -5626,12 +5702,12 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
             <div class="min-w-0">
                 <h1 class="flex flex-wrap items-center gap-x-2 gap-y-1 text-lg min-[375px]:text-xl font-bold text-indigo-800">
                     <span>寶可夢進銷存</span>
-                    <span id="appVersion" class="rounded-md bg-indigo-50 px-2 py-0.5 text-sm font-bold text-indigo-700 ring-1 ring-inset ring-indigo-200">V95</span>
+                    <span id="appVersion" class="rounded-md bg-indigo-50 px-2 py-0.5 text-sm font-bold text-indigo-700 ring-1 ring-inset ring-indigo-200">V96</span>
                     <span>極致旗艦版</span>
                 </h1>
                 <p id="versionUpdated" class="mt-1 flex flex-wrap items-baseline gap-x-1.5 text-xs font-medium text-slate-600">
                     <span>更新時間</span>
-                    <time class="whitespace-nowrap tabular-nums" datetime="2026-12-24T18:14+08:00">2026/12/24 18:14</time>
+                    <time class="whitespace-nowrap tabular-nums" datetime="2026-12-24T19:29+08:00">2026/12/24 19:29</time>
                     <span>（台灣時間）</span>
                 </p>
             </div>
@@ -5691,17 +5767,17 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
 
                 <div class="flex flex-wrap gap-2 items-center bg-gray-50 p-2.5 rounded-xl border border-gray-200">
                     <span class="text-[10px] font-bold text-gray-400 mr-1">搜尋</span>
-                    <button type="button" id="eternatusSearchButton" onclick="window.copySimpleText('無極汰那', this)" title="複製：無極汰那" aria-label="複製無極汰那搜尋指令" class="bg-white border border-blue-200 text-blue-700 hover:bg-blue-50 px-3 py-1.5 rounded-full text-[11px] shadow-sm font-bold transition-all active:scale-95">無極汰那</button>
-                    <button type="button" onclick="window.copySimpleText('傳說的寶可夢,幻,究極異獸', this)" title="神獸總數" class="bg-white border border-blue-200 text-blue-700 hover:bg-blue-50 px-3 py-1.5 rounded-full text-[11px] shadow-sm font-bold transition-all active:scale-95">神獸</button>
-                    <button type="button" onclick="window.copySimpleText('傳說的寶可夢,幻,究極異獸&4*', this)" title="完美神獸" class="bg-white border border-blue-200 text-blue-700 hover:bg-blue-50 px-3 py-1.5 rounded-full text-[11px] shadow-sm font-bold transition-all active:scale-95">百神</button>
-                     <button type="button" id="hundoDynamaxSearchButton" onclick="window.copySimpleText('4*&極巨化,超極巨化', this)" title="複製：4*&極巨化,超極巨化" aria-label="複製百超極巨搜尋指令" class="bg-white border border-blue-200 text-blue-700 hover:bg-blue-50 px-3 py-1.5 rounded-full text-[11px] shadow-sm font-bold transition-all active:scale-95">百超極巨</button>
-                    <button type="button" onclick="window.copySimpleText('傳說的寶可夢,幻,究極異獸&異色', this)" title="色違神獸" class="bg-white border border-blue-200 text-blue-700 hover:bg-blue-50 px-3 py-1.5 rounded-full text-[11px] shadow-sm font-bold transition-all active:scale-95">色神</button>
-                    <button type="button" onclick="window.copySimpleText('特殊&傳說的寶可夢,幻,究極異獸', this)" title="複製：特殊&傳說的寶可夢,幻,究極異獸" class="bg-white border border-blue-200 text-blue-700 hover:bg-blue-50 px-3 py-1.5 rounded-full text-[11px] shadow-sm font-bold transition-all active:scale-95">裝甲超夢</button>
-                    <button type="button" onclick="window.copySimpleText('極巨化,超極巨化&背卡', this)" title="複製：極巨化,超極巨化&背卡" class="bg-white border border-blue-200 text-blue-700 hover:bg-blue-50 px-3 py-1.5 rounded-full text-[11px] shadow-sm font-bold transition-all active:scale-95">背卡</button>
-                    <button type="button" id="inkBackgroundSearchButton" onclick="window.copySimpleText('384,888,889&特別背卡', this)" title="複製：384,888,889&特別背卡" aria-label="複製水墨背卡搜尋指令" class="bg-indigo-600 border border-indigo-700 text-white hover:bg-indigo-700 px-3 py-1.5 rounded-full text-[11px] shadow-sm font-bold transition-all active:scale-95">水墨背卡</button>
-                    <button type="button" id="silverCapIvSearchButton" onclick="window.copySimpleText('4攻擊,4防禦&4攻擊,4hp&4防禦,4hp&!4*&!暗影', this)" title="複製：4攻擊,4防禦&4攻擊,4hp&4防禦,4hp&!4*&!暗影" aria-label="複製銀冠體質搜尋指令" class="bg-white border border-blue-200 text-blue-700 hover:bg-blue-50 px-3 py-1.5 rounded-full text-[11px] shadow-sm font-bold transition-all active:scale-95">銀冠體質</button>
-                    <button type="button" onclick="window.copySimpleText('年16-20', this)" title="年16-20" class="bg-white border border-blue-200 text-blue-700 hover:bg-blue-50 px-3 py-1.5 rounded-full text-[11px] shadow-sm font-bold transition-all active:scale-95">16–20</button>
-                    <button type="button" onclick="window.copySimpleText('年16-20&傳說的寶可夢,幻,究極異獸', this)" title="16-20神獸" class="bg-white border border-blue-200 text-blue-700 hover:bg-blue-50 px-3 py-1.5 rounded-full text-[11px] shadow-sm font-bold transition-all active:scale-95">16–20神</button>
+                    <button type="button" id="eternatusSearchButton" onclick="window.copySimpleText('無極汰那', this)" title="複製：無極汰那" aria-label="複製無極汰那搜尋指令" class="search-shortcut">無極汰那</button>
+                    <button type="button" onclick="window.copySimpleText('傳說的寶可夢,幻,究極異獸', this)" title="神獸總數" class="search-shortcut">神獸</button>
+                    <button type="button" onclick="window.copySimpleText('傳說的寶可夢,幻,究極異獸&4*', this)" title="完美神獸" class="search-shortcut">百神</button>
+                    <button type="button" id="hundoDynamaxSearchButton" onclick="window.copySimpleText('4*&極巨化,超極巨化', this)" title="複製：4*&極巨化,超極巨化" aria-label="複製百超極巨搜尋指令" class="search-shortcut">百超極巨</button>
+                    <button type="button" onclick="window.copySimpleText('傳說的寶可夢,幻,究極異獸&異色', this)" title="色違神獸" class="search-shortcut">色神</button>
+                    <button type="button" onclick="window.copySimpleText('特殊&傳說的寶可夢,幻,究極異獸', this)" title="複製：特殊&傳說的寶可夢,幻,究極異獸" class="search-shortcut">裝甲超夢</button>
+                    <button type="button" onclick="window.copySimpleText('極巨化,超極巨化&背卡', this)" title="複製：極巨化,超極巨化&背卡" class="search-shortcut">背卡</button>
+                    <button type="button" id="inkBackgroundSearchButton" onclick="window.copySimpleText('384,888,889&特別背卡', this)" title="複製：384,888,889&特別背卡" aria-label="複製水墨背卡搜尋指令" class="search-shortcut">水墨背卡</button>
+                    <button type="button" id="silverCapIvSearchButton" onclick="window.copySimpleText('4攻擊,4防禦&4攻擊,4hp&4防禦,4hp&!4*&!暗影', this)" title="複製：4攻擊,4防禦&4攻擊,4hp&4防禦,4hp&!4*&!暗影" aria-label="複製銀冠體質搜尋指令" class="search-shortcut">銀冠體質</button>
+                    <button type="button" onclick="window.copySimpleText('年16-20', this)" title="年16-20" class="search-shortcut">16–20</button>
+                    <button type="button" onclick="window.copySimpleText('年16-20&傳說的寶可夢,幻,究極異獸', this)" title="16-20神獸" class="search-shortcut">16–20神</button>
                 </div>
 
                 <div class="grid grid-cols-2 gap-2 md:gap-4">
