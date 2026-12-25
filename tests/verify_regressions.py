@@ -37,8 +37,9 @@ EXTRACTION_PROMPT_HASH = "0749dda0109499e8b2cabe5a51e9f6f44dca66cbb9ec5bec48d71b
 EXTRACTION_PROMPT_LENGTH = 10013
 RESIZED_IMAGE_FUNCTION_HASH = "c4baf69d9b7a67771b356642bf549806254fe48a676952986150eb616a93daf4"
 RESIZED_IMAGE_FUNCTION_LENGTH = 1276
-SAVE_ACCOUNT_HASH = "00665082a6a1c36db4f891c3dcb6cde2ed14dbbcfb14347be47550a7c390d4da"
-SAVE_ACCOUNT_LENGTH = 13948
+# V97 deliberately adds server-side edit/price timestamps and awaits the edit write.
+SAVE_ACCOUNT_HASH = "53f0e073941274ff5936320c7ca7a68dd328fde4af53d34c36d1d3f08400289a"
+SAVE_ACCOUNT_LENGTH = 14766
 NEW_ITEM_HASH = "38dc422adcd809710fdbf6040972e7e26c2ee0de63e3a433e779963b412daf1b"
 NEW_ITEM_LENGTH = 1745
 GENERATE_TEXT_HASH = "458872b462d197fd3cdc613200d4ae98a053bdbf5fff0a54838a33927e8fdb81"
@@ -671,12 +672,24 @@ def main() -> int:
             RESIZED_IMAGE_FUNCTION_HASH,
             RESIZED_IMAGE_FUNCTION_LENGTH,
         )),
-        ("Firebase/GAS/manual save path is unchanged from current main", lambda: assert_snapshot(
+        ("Firebase/GAS/manual save path matches reviewed V97 snapshot", lambda: assert_snapshot(
             "Firebase/GAS/manual save path",
             save_account,
             SAVE_ACCOUNT_HASH,
             SAVE_ACCOUNT_LENGTH,
         )),
+        ("V97 edit timestamps are isolated from creation and GAS payload", lambda: [
+            require_fragment(save_account, "if (hasInventoryFormChanges(existingItem, newItem)) newItem.editedAt = serverTimestamp();", "edit timestamp"),
+            require_fragment(save_account, "if (normalizePriceForEdit(existingItem.price) !== normalizePriceForEdit(newItem.price))", "price change condition"),
+            require_fragment(save_account, "newItem.priceEditedAt = serverTimestamp();", "price timestamp"),
+            require_fragment(save_account, "await update(ref(db, `inventory/${currentEditUid}`), newItem);", "await cloud edit"),
+            require_fragment(save_account, 'showMsg("雲端儲存失敗，請重試！", "red");', "failed edit feedback"),
+            require_fragment(source, 'timeZone: \'Asia/Taipei\'', "Taiwan display time"),
+            *[require_fragment(source, f'<option value="{mode}">', "edit sorting option")
+              for mode in ("editedNewest", "editedOldest", "priceEditedNewest", "priceEditedOldest")],
+            require_fragment(source, "最後編輯：", "edit time display"),
+            require_fragment(source, "最後改價：", "price time display"),
+        ]),
         ("newItem literal has the pre-feature snapshot", lambda: assert_snapshot(
             "newItem literal", new_item, NEW_ITEM_HASH, NEW_ITEM_LENGTH
         )),
@@ -986,6 +999,40 @@ def main() -> int:
                 failures.append(f"FAIL: {label}\n  {completed.stdout}{completed.stderr}")
             else:
                 print(completed.stdout.strip())
+
+    if node_executable is None:
+        blocked.append("V97 inventory edit sorting tests")
+    else:
+        edit_tests = subprocess.run(
+            [node_executable, "-e", r"""const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const source = fs.readFileSync('index.html', 'utf8');
+const start = source.indexOf('        const normalizeTimestamp =');
+const end = source.indexOf("        window.addEventListener('DOMContentLoaded'", start);
+assert.ok(start >= 0 && end > start);
+const h = new Function(source.slice(start, end) + ';return {sortInventoryData,formatInventoryEditTime,hasInventoryFormChanges};')();
+const a = {timestamp:3, editedAt:100, price:'200'};
+const b = {timestamp:2, editedAt:200, priceEditedAt:300, price:'100'};
+const c = {timestamp:1, price:'300'};
+const items = [a,b,c];
+assert.deepEqual(h.sortInventoryData(items,'active','editedNewest'),[b,a,c]);
+assert.deepEqual(h.sortInventoryData(items,'active','editedOldest'),[c,a,b]);
+assert.deepEqual(h.sortInventoryData(items,'active','priceEditedNewest'),[b,a,c]);
+assert.deepEqual(h.sortInventoryData(items,'active','priceEditedOldest'),[a,c,b]);
+assert.deepEqual(h.sortInventoryData(items,'active','newest'),[a,b,c]);
+assert.deepEqual(h.sortInventoryData(items,'active','priceDesc'),[c,a,b]);
+assert.equal(h.formatInventoryEditTime(0),'無紀錄');
+assert.equal(h.formatInventoryEditTime(Date.UTC(2026,11,25,2,33,0)),'2026/12/25 10:33:00');
+assert.equal(h.hasInventoryFormChanges({price:'100'},{price:'100'}),false);
+assert.equal(h.hasInventoryFormChanges({price:'100'},{price:'200'}),true);
+assert.equal(h.hasInventoryFormChanges({price:'100',level:'20'},{price:'100',level:'21'}),true);
+console.log('PASS V97 edit sorting, price sorting, Taiwan time, and form change detection');"""],
+            cwd=ROOT, capture_output=True, text=True, check=False
+        )
+        if edit_tests.returncode != 0:
+            failures.append(f"FAIL: V97 inventory edit sorting tests\n  {edit_tests.stdout}{edit_tests.stderr}")
+        else:
+            print(edit_tests.stdout.strip())
 
     if failures:
         print("\n".join(failures), file=sys.stderr)
