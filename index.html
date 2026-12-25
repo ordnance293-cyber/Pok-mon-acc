@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>寶可夢進銷存 V96 極致旗艦版</title>
+    <title>寶可夢進銷存 V97 極致旗艦版</title>
     <!-- UI release marker: ink-background-button-v2; verify deployed HTML contains this marker. -->
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -100,7 +100,7 @@
     <script src="simple-account-fulfillment-helpers.js"></script>
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-        import { getDatabase, ref, set, push, onValue, remove, update } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+        import { getDatabase, ref, set, push, onValue, remove, update, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
 
         // Firebase 設定
         const firebaseConfig = {
@@ -136,6 +136,28 @@
         };
 
         const getNewestSortValue = (item) => normalizeTimestamp(item?.timestamp);
+        const getEditSortValue = (item) => Math.max(0, normalizeTimestamp(item?.editedAt));
+        const getPriceEditSortValue = (item) => Math.max(0, normalizeTimestamp(item?.priceEditedAt));
+        const normalizePriceForEdit = (value) => String(value ?? '').trim() || '未標價';
+
+        const inventoryEditDateFormatter = new Intl.DateTimeFormat('zh-TW', {
+            timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
+            hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+        });
+        function formatInventoryEditTime(timestamp) {
+            if (!Number.isFinite(timestamp) || timestamp <= 0 || !Number.isFinite(new Date(timestamp).getTime())) return '無紀錄';
+            const parts = Object.fromEntries(inventoryEditDateFormatter.formatToParts(new Date(timestamp)).map(p => [p.type, p.value]));
+            return `${parts.year}/${parts.month}/${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
+        }
+
+        function hasInventoryFormChanges(existing, next) {
+            return Object.keys(next).some(key => {
+                if (key === 'price') return normalizePriceForEdit(existing[key]) !== normalizePriceForEdit(next[key]);
+                if (key === 'status') return (existing[key] || 'active') !== (next[key] || 'active');
+                if (typeof next[key] === 'boolean') return Boolean(existing[key]) !== next[key];
+                return String(existing[key] ?? '') !== String(next[key] ?? '');
+            });
+        }
 
         const getSoldSortValue = (item) => {
             const soldAt = normalizeTimestamp(item?.soldAt, NaN);
@@ -149,6 +171,18 @@
                 }
                 if (sortMode === 'priceAsc') {
                     return (parseInt(a.price) || Infinity) - (parseInt(b.price) || Infinity) || getNewestSortValue(b) - getNewestSortValue(a);
+                }
+                if (sortMode === 'editedNewest') {
+                    return getEditSortValue(b) - getEditSortValue(a) || getNewestSortValue(b) - getNewestSortValue(a);
+                }
+                if (sortMode === 'editedOldest') {
+                    return getEditSortValue(a) - getEditSortValue(b) || getNewestSortValue(b) - getNewestSortValue(a);
+                }
+                if (sortMode === 'priceEditedNewest') {
+                    return getPriceEditSortValue(b) - getPriceEditSortValue(a) || getNewestSortValue(b) - getNewestSortValue(a);
+                }
+                if (sortMode === 'priceEditedOldest') {
+                    return getPriceEditSortValue(a) - getPriceEditSortValue(b) || getNewestSortValue(b) - getNewestSortValue(a);
                 }
                 if (filterStatus === 'sold' && sortMode === 'newest') {
                     return getSoldSortValue(b) - getSoldSortValue(a) || getNewestSortValue(b) - getNewestSortValue(a);
@@ -664,7 +698,12 @@
 
             if (currentEditUid) {
                 const existingItem = inventoryData.find(i => i.uid === currentEditUid);
-                newItem.timestamp = existingItem ? existingItem.timestamp : Date.now();
+                if (!existingItem) { showMsg("找不到原帳號，請重新開啟編輯！", "red"); return; }
+                if (hasInventoryFormChanges(existingItem, newItem)) newItem.editedAt = serverTimestamp();
+                if (normalizePriceForEdit(existingItem.price) !== normalizePriceForEdit(newItem.price)) {
+                    newItem.priceEditedAt = serverTimestamp();
+                }
+                newItem.timestamp = existingItem.timestamp ?? Date.now();
                 if (newItem.status === 'sold') {
                     if (existingItem?.status === 'sold') {
                         if (existingItem.soldAt !== undefined) newItem.soldAt = existingItem.soldAt;
@@ -678,7 +717,17 @@
                     newItem.soldAt = null;
                     newItem.deleteAt = null;
                 }
-                update(ref(db, `inventory/${currentEditUid}`), newItem);
+                const editSubmitBtn = document.getElementById('submitBtn');
+                if (editSubmitBtn?.disabled) return;
+                if (editSubmitBtn) editSubmitBtn.disabled = true;
+                try {
+                    await update(ref(db, `inventory/${currentEditUid}`), newItem);
+                } catch (error) {
+                    showMsg("雲端儲存失敗，請重試！", "red");
+                    return;
+                } finally {
+                    if (editSubmitBtn) editSubmitBtn.disabled = false;
+                }
                 showMsg("✅ 帳號資料已更新！", "green");
                 
                 if(sheetId && scriptUrl) fetch(scriptUrl, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'add', id: sheetId, accountId: accountId, data: decodeURIComponent(newItem.fullText) }) });
@@ -887,7 +936,7 @@
                 const hundoLabel = hundoCount === null ? '未填' : `${hundoCount} 隻`;
                 const copyAccountFieldValue = encodeURIComponent(String(item.accountId || '')).replace(/'/g, '%27');
                 
-                nR.innerHTML = `<td class="px-4 py-4"><div class="font-mono font-bold text-base uppercase flex items-center">${sId}${sB}</div><div class="text-[10px] text-gray-400 font-mono mt-0.5 break-all">${item.accountId}</div></td><td class="px-4 py-4 text-sm font-bold ${tC}"><div>${lD}${item.team}</div><div class="mt-1 inline-block rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-700">百神獸：${hundoLabel}</div></td><td class="px-4 py-4 text-sm text-red-600 font-bold">$ ${item.price}</td><td class="px-4 py-4 text-center"><div class="flex gap-1 justify-center flex-wrap"><button onclick="window.copyInventoryText('${item.fullText}', this)" class="bg-gray-800 text-white px-2 py-1 rounded text-[10px] shadow-sm">複製</button><button onclick="window.copyAccountField('${copyAccountFieldValue}', this)" title="直接複製帳號欄完整內容" class="bg-indigo-600 text-white px-2 py-1 rounded text-[10px] shadow-sm font-bold transition active:scale-95">帳密</button>${aB}<button onclick="window.editAccount('${item.uid}')" class="bg-blue-500 text-white px-2 py-1 rounded text-[10px] shadow-sm">✏️</button></div></td><td class="px-4 py-4 text-center"><button onclick="window.deleteAccount('${item.uid}', '${item.accountId}')" class="text-red-300 hover:text-red-600 p-1"><i class="fas fa-trash-alt"></i></button></td>`;
+                nR.innerHTML = `<td class="px-4 py-4"><div class="font-mono font-bold text-base uppercase flex items-center">${sId}${sB}</div><div class="text-[10px] text-gray-400 font-mono mt-0.5 break-all">${item.accountId}</div><div class="mt-2 space-y-1 text-[10px] leading-snug text-slate-500 tabular-nums"><div>最後編輯：<span class="block ${getEditSortValue(item) ? 'text-slate-700 font-semibold' : 'text-gray-400'}">${formatInventoryEditTime(getEditSortValue(item))}</span></div><div>最後改價：<span class="block ${getPriceEditSortValue(item) ? 'text-emerald-700 font-semibold' : 'text-gray-400'}">${formatInventoryEditTime(getPriceEditSortValue(item))}</span></div></div></td><td class="px-4 py-4 text-sm font-bold ${tC}"><div>${lD}${item.team}</div><div class="mt-1 inline-block rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-700">百神獸：${hundoLabel}</div></td><td class="px-4 py-4 text-sm text-red-600 font-bold">$ ${item.price}</td><td class="px-4 py-4 text-center"><div class="flex gap-1 justify-center flex-wrap"><button onclick="window.copyInventoryText('${item.fullText}', this)" class="bg-gray-800 text-white px-2 py-1 rounded text-[10px] shadow-sm">複製</button><button onclick="window.copyAccountField('${copyAccountFieldValue}', this)" title="直接複製帳號欄完整內容" class="bg-indigo-600 text-white px-2 py-1 rounded text-[10px] shadow-sm font-bold transition active:scale-95">帳密</button>${aB}<button onclick="window.editAccount('${item.uid}')" class="bg-blue-500 text-white px-2 py-1 rounded text-[10px] shadow-sm">✏️</button></div></td><td class="px-4 py-4 text-center"><button onclick="window.deleteAccount('${item.uid}', '${item.accountId}')" class="text-red-300 hover:text-red-600 p-1"><i class="fas fa-trash-alt"></i></button></td>`;
                 tbody.appendChild(nR);
             });
             const cEl = document.getElementById('inventoryCount'); if(cEl) cEl.innerText = displayData.length;
@@ -5702,12 +5751,12 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
             <div class="min-w-0">
                 <h1 class="flex flex-wrap items-center gap-x-2 gap-y-1 text-lg min-[375px]:text-xl font-bold text-indigo-800">
                     <span>寶可夢進銷存</span>
-                    <span id="appVersion" class="rounded-md bg-indigo-50 px-2 py-0.5 text-sm font-bold text-indigo-700 ring-1 ring-inset ring-indigo-200">V96</span>
+                    <span id="appVersion" class="rounded-md bg-indigo-50 px-2 py-0.5 text-sm font-bold text-indigo-700 ring-1 ring-inset ring-indigo-200">V97</span>
                     <span>極致旗艦版</span>
                 </h1>
                 <p id="versionUpdated" class="mt-1 flex flex-wrap items-baseline gap-x-1.5 text-xs font-medium text-slate-600">
                     <span>更新時間</span>
-                    <time class="whitespace-nowrap tabular-nums" datetime="2026-12-24T19:29+08:00">2026/12/24 19:29</time>
+                    <time class="whitespace-nowrap tabular-nums" datetime="2026-12-25T10:33+08:00">2026/12/25 10:33</time>
                     <span>（台灣時間）</span>
                 </p>
             </div>
@@ -5957,7 +6006,7 @@ storage_text 必須保留完整可見數對（例如 "161/400" 或 "391/875"）�
                     <button type="button" onclick="window.bulkMarkAsSold(this)" class="bg-amber-400 text-gray-900 px-4 py-1.5 rounded-lg text-xs font-bold shadow-md transition transform active:scale-95">🟡 一鍵補塗全部</button>
                     <button type="button" onclick="syncAllToSheets(this)" class="bg-indigo-600 text-white px-4 py-1.5 rounded-lg text-xs font-bold shadow-md transition transform active:scale-95">🔄 鏡像同步目前排序</button>
                     <select id="filterStatus" onchange="renderInventory()" class="border p-1.5 rounded text-xs text-indigo-700 bg-indigo-50 outline-none"><option value="all">📦 全部</option><option value="active">🟢 現貨</option><option value="sold">🔴 售出</option></select>
-                    <select id="sortMode" onchange="renderInventory()" class="border p-1.5 rounded text-xs outline-none"><option value="priceDesc">💰 高 ➔ 低</option><option value="priceAsc">💰 低 ➔ 高</option><option value="newest">🆕 最新</option></select>
+                    <select id="sortMode" onchange="renderInventory()" class="border p-1.5 rounded text-xs outline-none"><option value="priceDesc">💰 高 ➔ 低</option><option value="priceAsc">💰 低 ➔ 高</option><option value="newest">🆕 最新</option><option value="editedNewest">最後編輯：最新優先</option><option value="editedOldest">最後編輯：無紀錄／最早優先</option><option value="priceEditedNewest">最後改價：最新優先</option><option value="priceEditedOldest">最後改價：無紀錄／最早優先</option></select>
                 </div>
             </div>
             <div class="overflow-x-auto">
