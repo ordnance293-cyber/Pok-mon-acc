@@ -19,11 +19,12 @@ const shortcuts = [
   ['水墨背卡', '384,888,889&特別背卡'],
   ['銀冠體質', '4攻擊,4防禦&4攻擊,4hp&4防禦,4hp&!4*&!暗影'],
   ['16–20', '年16-20'],
-  ['16–20神', '年16-20&傳說的寶可夢,幻,究極異獸']
+  ['16–20神', '年16-20&傳說的寶可夢,幻,究極異獸'],
+  ['調查雙鳥', '調查&洛奇亞,鳳王']
 ];
 
 const buttons = [...searchSection.matchAll(/<button\b[^>]*>[^<]*<\/button>/g)].map(match => match[0]);
-assert.equal(buttons.length, shortcuts.length, 'search buttons must not be added or removed');
+assert.equal(buttons.length, shortcuts.length, 'search buttons must match the configured shortcuts');
 assert.deepEqual(
   buttons.map(button => button.match(/>([^<]+)<\/button>$/)?.[1]),
   shortcuts.map(([label]) => label),
@@ -37,6 +38,7 @@ assert.match(buttons[0], /id="eternatusSearchButton"[^>]*aria-label="複製無�
 assert.match(buttons[3], /id="hundoDynamaxSearchButton"[^>]*aria-label="複製百超極巨搜尋指令"/);
 assert.match(buttons[7], /id="inkBackgroundSearchButton"[^>]*aria-label="複製水墨背卡搜尋指令"/);
 assert.match(buttons[8], /id="silverCapIvSearchButton"[^>]*aria-label="複製銀冠體質搜尋指令"/);
+assert.match(buttons[11], /id="researchBirdsSearchButton"[^>]*aria-label="複製調查雙鳥搜尋指令"/);
 console.log('PASS search shortcut order, button labels, and unchanged queries');
 
 const vm = require('node:vm');
@@ -92,7 +94,7 @@ async function checkFeedback() {
   for (let i = 0; i < shortcuts.length; i++) await click(i);
   assert.deepEqual(writes, shortcuts.map(([, text]) => text));
   assert.equal(timers.size, 1);
-  assert.match(status.textContent, /已複製.*16–20神/);
+  assert.match(status.textContent, /已複製.*調查雙鳥/);
 
   let rejectFirst;
   navigator.clipboard.writeText = () => new Promise((_, reject) => { rejectFirst = reject; });

@@ -64,6 +64,9 @@ jobs:
       - name: Verify Dynamax and Gigantamax category count evidence
         run: node tests/max-category-counts.test.js
 
+      - name: Run search shortcut button tests
+        run: node tests/search-shortcut-buttons.test.js
+
       - name: Run static regression checks
         run: python tests/verify_regressions.py
 
